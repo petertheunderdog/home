@@ -2,7 +2,7 @@
  * 데이터는 구글 시트(Apps Script API)에 있고, 이 앱은 화면만 담당해요.
  * 열 때는 폰에 저장해 둔 마지막 화면을 바로 보여주고, 뒤에서 최신 데이터를 받아와요. */
 'use strict';
-const VERSION = '1.4.5';
+const VERSION = '1.5.0';
 const API = 'https://script.google.com/macros/s/AKfycbyxgtCCZJEixEnxgHr_g-XbBrFy4j7oqd0GTJ7GK29Z3okMu5Kk8JN_FBFjkBSBsMXkdg/exec';
 const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1O9fVSgn2GEPlz2eURBd0J_kQzQH5vuwphPRmo1yAco4/edit';
 const GUBUN_ORDER = ['변동', '고정', '수입', '회사경비', '저축'];
@@ -16,6 +16,7 @@ const S = {
   ym: null, data: null, tab: 'home', led: 'sum',
   baby: readJ('gb.baby'), babyAt: 0, bview: 'list', bcat: 'all', bopen: {},
   alb: readJ('gb.alb'), albAt: 0, thumbs: {}, albMode: 'cal', albYm: null, albDay: null, albLimit: 60,
+  home: readJ('gb.home'), homeAt: 0, av: '', reTab: 'home',
   filter: 'all', cat: '', q: '',
   loading: 0, fetchedAt: {}, err: ''
 };
@@ -27,6 +28,7 @@ const IC = {
   tx: SV('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
   asset: SV('<path d="M4 20h16"/><path d="M5 16l4.5-5 3.5 3 6-7"/><path d="M15 7h4v4"/>'),
   baby: SV('<path d="M12 4v6h8a7.5 7.5 0 0 0-8-6z"/><path d="M2.5 6H5l1.6 5.4A3 3 0 0 0 9.5 13.5H17a3 3 0 0 0 3-3V10"/><circle cx="9" cy="18.5" r="1.8"/><circle cx="17" cy="18.5" r="1.8"/>'),
+  re: SV('<path d="M4 20.5h16"/><path d="M6 20.5V6.5l6-3 6 3v14"/><path d="M9.5 9h.01M14.5 9h.01M9.5 12.5h.01M14.5 12.5h.01M10.5 20.5v-4h3v4"/>'),
   set: SV('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>')
 };
 
@@ -117,6 +119,7 @@ async function boot() {
   const ym = S.ym;
   loadBaby(true);
   loadAlbum(true);
+  loadHome(true);
   setLoading(true);
   try {
     const d = await api('boot', ym);
@@ -152,7 +155,7 @@ function renderHeader() {
   const monthTab = S.tab === 'tx';
   $('prev').style.display = monthTab ? '' : 'none';
   $('next').style.display = monthTab ? '' : 'none';
-  $('title').textContent = monthTab ? ymLabel(S.ym) + ' 가계부' : ({ home: '차곡', asset: '자산', baby: '출산준비', set: '설정' }[S.tab] || '');
+  $('title').textContent = monthTab ? ymLabel(S.ym) + ' 가계부' : ({ home: '차곡', asset: S.av === 're' ? '부동산' : '자산', baby: '출산준비', set: '설정' }[S.tab] || '');
   $('addBtn').style.visibility = S.tab === 'set' || S.tab === 'asset' ? 'hidden' : 'visible';
   $('addBtn').setAttribute('aria-label', S.tab === 'baby' ? '메모 · 살 것 추가' : '거래 추가');
   renderBell();
@@ -340,6 +343,7 @@ function renderTx() {
 
 /* 자산 */
 function renderAsset() {
+  if (S.av === 're') { renderRe(); return; }
   const ov = S.data.ov || {}, t = ov.totals || { asset: 0, debt: 0, net: 0 };
   const hist = ov.hist || [];
   let chg = '';
@@ -353,6 +357,7 @@ function renderAsset() {
     '<div class="a num' + (a.kind === '부채' ? ' neg' : '') + '">' + num(a.amt) + '</div></div>';
   let h = '<div class="card"><div class="lab">순자산</div><div class="big num">' + won(t.net) + '</div>' + chg + spark(hist) +
     '<div class="sub">총자산 <b class="num">' + man(t.asset) + '</b> · 총부채 <b class="num">' + man(t.debt) + '</b></div></div>';
+  h += reCard();
   h += '<div class="card"><h3 class="sec">자산 <small class="num">' + man(t.asset) + '</small></h3>' + (assets.map(row).join('') || '<div class="empty">없음</div>') + '</div>';
   h += '<div class="card"><h3 class="sec">부채 <small class="num">' + man(t.debt) + '</small></h3>' + (debts.map(row).join('') || '<div class="empty">없음</div>') + '</div>';
   h += '<div class="foot">금액을 누르면 고칠 수 있어요 · 순자산은 하루 단위로 기록돼요</div>';
@@ -368,6 +373,167 @@ function spark(h) {
   return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><path d="' + dd + ' L' + X(h.length - 1) + ' ' + H + ' L' + X(0) + ' ' + H + 'Z" fill="var(--accent-soft)"/>' +
     '<path d="' + dd + '" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>';
 }
+
+/* ────────── 부동산 ──────────
+   자산 탭 안의 화면이에요: 현재 거주지 | 관심 매물.
+   관심 단지의 전세 매물은 맥 루틴이 하루 한 번 네이버 부동산에서 확인하고, 실거래는 국토부 자료를 넣어요. */
+(function reCss() {
+  const st = document.createElement('style');
+  st.textContent = '.reback{display:inline-block;font-size:14px;font-weight:600;color:var(--accent);padding:2px 0 10px}' +
+    '.rebar{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px;margin:2px 0 6px;background:var(--card2)}.rebar i{display:block;height:100%}' +
+    '.arow .a small{display:block;font-size:11.5px;font-weight:500;color:var(--ink3);margin-top:1px}' +
+    '.reli{list-style:none;margin:0;padding:0}.reli li{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:13.5px}.reli li:first-child{border-top:0}' +
+    '.reli .l{min-width:0}.reli .l a{color:var(--ink);text-decoration:none;font-weight:600}.reli .l small{display:block;color:var(--ink3);font-size:12px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '.reli .r{flex:none;text-align:right;font-weight:600}.reli .r small{display:block;font-weight:500;color:var(--ink3);font-size:11.5px}' +
+    '.rehd{font-size:13.5px;font-weight:700;margin:18px 0 4px}.rehd small{font-weight:500;margin-left:4px}' +
+    '.recalc{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.recalc label{font-size:11.5px;color:var(--ink3)}.recalc .inp{padding:10px;font-size:15px;margin-top:3px}' +
+    '.reout .srow{padding:10px 0;font-size:14px}.renote{font-size:12px;color:var(--ink3);margin-top:8px;line-height:1.5}.renote.warn{color:var(--co)}' +
+    '.respark{width:100%;height:56px;display:block;margin-top:6px}';
+  document.head.appendChild(st);
+})();
+
+async function loadHome(force) {
+  if (!S.key) return;
+  if (!force && S.homeAt && Date.now() - S.homeAt < 60000) return;
+  S.homeAt = Date.now();
+  try {
+    const d = await api('homeGet');
+    S.home = d; writeJ('gb.home', d);
+    if (S.tab === 'asset') render(); else renderBell();
+  } catch (e) { S.homeAt = 0; if (S.tab === 'asset' && S.av === 're') toast(e.message); }
+}
+function hv(k) { const H = (S.home && S.home.home) || {}; return H[k] ? H[k].v : ''; }
+function hm(k) { const H = (S.home && S.home.home) || {}; return H[k] ? H[k].m : ''; }
+function hnum(v) { const n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; }
+function reDep() { const c = hnum(hv('계약서 보증금')), x = hnum(hv('추가 지급')), l = hnum(hv('대출')); return { contract: c, extra: x, total: c + x, loan: l, own: c + x - l }; }
+function reCost() {
+  const c = (S.home && S.home.cost) || {}, d = reDep(), rate = hnum(hv('대출 금리'));
+  const it = c.interest ? c.interest.amt : Math.round(d.loan * rate / 100 / 12);
+  const mg = c.mgmt ? c.mgmt.amt : hnum(hv('관리비'));
+  return { interest: it, mgmt: mg, total: it + mg, fromLedger: !!(c.interest || c.mgmt) };
+}
+/* 4.15억처럼 억 단위로 짧게 */
+function eok(n) { n = Number(n) || 0; return n >= 1e8 ? (Math.round(n / 1e6) / 100).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + '억' : man(n); }
+function kmOrM(m) { m = Number(m) || 0; return m >= 1000 ? (Math.round(m / 100) / 10) + 'km' : m + 'm'; }
+function reFresh() { return ((S.home && S.home.watch) || []).reduce((s, x) => s + ((x.fresh || []).length), 0); }
+function reTypeLine(x) {
+  return [x.ex ? '전용 ' + Math.round(x.ex) + '㎡' : '', (x.room ? '방' + x.room : '') + (x.bath ? ' 욕' + x.bath : ''),
+    x.st ? x.st + '역 ' + (x.sd ? kmOrM(x.sd) : '') : '',
+    x.dist === 0 ? '지금 사는 건물' : x.dist ? '집에서 ' + kmOrM(x.dist) : ''].filter(Boolean).join(' · ');
+}
+function reCard() {
+  if (!S.home) return '';
+  const d = reDep(), c = reCost(), w = S.home.watch || [], f = reFresh();
+  const mins = w.filter((x) => x.last && x.last.n).map((x) => x.last.min);
+  return '<div class="card hsec" data-re="home"><h3 class="sec"><span class="st">' + IC.re + '부동산</span><button>자세히 ›</button></h3>' +
+    '<div class="hrow"><span class="hn">' + esc(hv('거주지') || '현재 거주지') + ' · 전세</span><b class="num">' + man(d.total) + '</b></div>' +
+    '<div class="hrow"><span class="hn">월 주거비 (이자 + 관리비)</span><b class="num">' + man(c.total) + '</b></div>' +
+    '<div class="hrow" data-re="watch"><span class="hn">관심 단지 ' + w.length + '곳' + (f ? ' <span class="tag nw">새 매물 ' + f + '</span>' : '') + '</span><b class="num">' + (mins.length ? '전세 최저 ' + eok(Math.min(...mins)) : '매물 없음') + '</b></div></div>';
+}
+function renderRe() {
+  const f = reFresh();
+  let h = '<button class="reback" data-reback="1">‹ 자산</button>' +
+    '<div class="seg pseg"><button data-retab="home" class="' + (S.reTab === 'home' ? 'on' : '') + '">현재 거주지</button>' +
+    '<button data-retab="watch" class="' + (S.reTab === 'watch' ? 'on' : '') + '">관심 매물' + (f ? '<span class="cnt">' + f + '</span>' : '') + '</button></div>';
+  if (!S.home) h += '<div class="card"><div class="skel" style="width:40%"></div><div class="skel" style="height:34px;width:70%"></div><div class="skel"></div></div>';
+  else h += S.reTab === 'watch' ? reWatchView() : reHomeView();
+  $('pgAsset').innerHTML = h;
+}
+function reHomeView() {
+  const d = reDep(), c = reCost(), loanP = d.total ? Math.round(d.loan / d.total * 100) : 0;
+  const start = String(hv('계약 시작') || ''), end = String(hv('계약 만기') || '');
+  let left = '';
+  if (/^\d{4}-\d{2}/.test(end)) { const p = end.split('-'), now = new Date(); const m = (+p[0] - now.getFullYear()) * 12 + (+p[1] - 1 - now.getMonth()); left = m > 0 ? m + '개월 남음' : '만기 지남'; }
+  let h = '<div class="card"><div class="lab">' + esc([hv('거주지'), hv('타입'), hv('형태')].filter(Boolean).join(' · ')) + '</div>' +
+    '<div class="big num">' + man(d.total) + '</div>' +
+    '<div class="rebar"><i style="flex:' + Math.max(d.own, 0) + ';background:var(--accent)"></i><i style="flex:' + d.loan + ';background:color-mix(in srgb,var(--accent) 35%,transparent)"></i></div>' +
+    '<div class="sub">내 돈 <b class="num">' + man(d.own) + '</b> · 대출 <b class="num">' + man(d.loan) + '</b> (' + loanP + '%)</div></div>';
+  h += '<div class="card"><h3 class="sec">보증금</h3>' +
+    '<div class="srow"><span>계약서 금액</span><span class="num">' + man(d.contract) + '</span></div>' +
+    (d.extra ? '<div class="srow"><span>추가 지급' + (hm('추가 지급') ? '<div class="lab" style="font-size:12px">' + esc(hm('추가 지급')) + '</div>' : '') + '</span><span class="num">' + man(d.extra) + '</span></div>' : '') + '</div>';
+  h += '<div class="card"><h3 class="sec">매달 드는 돈 <small>' + (c.fromLedger ? '가계부 최근 3개월 평균' : '') + '</small></h3>' +
+    '<div class="srow"><span>전세 이자<div class="lab" style="font-size:12px">' + esc([hm('대출') || '대출', man(d.loan), hv('대출 금리') ? '금리 ' + hv('대출 금리') + '%' : ''].filter(Boolean).join(' · ')) + '</div></span><span class="num">' + man(c.interest) + '</span></div>' +
+    '<div class="srow"><span>관리비</span><span class="num">' + man(c.mgmt) + '</span></div>' +
+    '<div class="srow"><b>합계</b><b class="num">' + man(c.total) + '</b></div></div>';
+  h += '<div class="card"><h3 class="sec">계약</h3><div class="srow"><span>계약 기간</span><span class="num">' + esc(start + ' ~ ' + end) + '</span></div>' +
+    (left ? '<div class="srow"><span>만기까지</span><span>' + left + '</span></div>' : '') + '</div>';
+  h += '<div class="foot">값은 시트의 \'부동산_집\' 탭에서 고칠 수 있어요</div>';
+  return h;
+}
+function reWatchView() {
+  const w = S.home.watch || [];
+  if (!w.length) return '<div class="card"><div class="empty">관심 단지가 아직 없어요</div></div>';
+  let h = '<div class="card tight">' + w.map((x) => {
+    const f = (x.fresh || []).length, l = x.last;
+    const right = l && l.n ? '<span class="num">' + eok(l.min) + '</span><small>전세 ' + l.n + '건</small>' : '<span style="color:var(--ink3);font-weight:500">매물 없음</span>';
+    return '<div class="arow" data-reitem="' + esc(x.id) + '"><div style="min-width:0"><div class="nm">' + esc(x.name) + (f ? '<span class="tag nw">새 매물 ' + f + '</span>' : '') + '</div>' +
+      '<div class="m">' + esc(reTypeLine(x)) + '</div>' +
+      (x.dealN ? '<div class="m">신규 전세 실거래 가운데 ' + eok(x.dealMed) + ' (' + x.dealN + '건)</div>' : '') + '</div>' +
+      '<div class="a" style="text-align:right">' + right + '</div></div>';
+  }).join('') + '</div>';
+  h += '<div class="foot">전세 호가는 네이버 부동산, 실거래는 국토부 자료예요' + (S.home.updated ? ' · 매물 확인 ' + esc(ago(S.home.updated + ':00+09:00')) : '') + '</div>';
+  return h;
+}
+function reSpark(t) {
+  const W = 300, H = 56, p = 4; let mn = Infinity, mx = -Infinity;
+  t.forEach((x) => { mn = Math.min(mn, x[1]); mx = Math.max(mx, x[1]); });
+  if (mx === mn) { mx += 1; mn -= 1; }
+  const X = (i) => p + (W - 2 * p) * i / (t.length - 1), Y = (v) => p + (H - 2 * p) * (1 - (v - mn) / (mx - mn));
+  const dd = t.map((x, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join(' ');
+  return '<svg class="respark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><path d="' + dd + '" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>' +
+    '<div class="lab" style="display:flex;justify-content:space-between;font-size:11.5px"><span>' + esc(t[0][0].slice(5).replace('-', '/')) + ' ' + eok(t[0][1]) + '</span><span>' +
+    esc(t[t.length - 1][0].slice(5).replace('-', '/')) + ' ' + eok(t[t.length - 1][1]) + '</span></div>';
+}
+function reItemSheet(id) {
+  const x = ((S.home && S.home.watch) || []).find((w) => w.id === id); if (!x) return;
+  const l = x.last, fr = {}; (x.fresh || []).forEach((a) => { fr[a.no] = 1; });
+  const link = 'https://new.land.naver.com/complexes/' + encodeURIComponent(x.no) + '?a=OPST:APT&b=B1&e=RETAIL';
+  let h = '<h2>' + esc(x.name) + '</h2><div class="lab" style="margin:-6px 0 4px">' + esc(reTypeLine(x)) + '</div>' + (x.memo ? '<div class="lab">' + esc(x.memo) + '</div>' : '');
+  h += '<div class="rehd">지금 나온 전세' + (l ? '<small class="lab">' + esc(ago(l.at + ':00+09:00')) + ' 확인</small>' : '') + '</div>';
+  if (l && l.n) {
+    h += '<ul class="reli">' + l.list.map((a) => '<li><span class="l"><a href="' + esc(link + '&articleNo=' + a.no) + '" target="_blank" rel="noopener">' +
+      esc([a.tp, a.fl ? a.fl + '층' : '', a.dir].filter(Boolean).join(' · ')) + ' ↗</a>' + (fr[a.no] ? '<span class="tag nw">새 매물</span>' : '') +
+      '<small>' + esc(a.desc || '') + '</small></span><span class="r num">' + eok(a.p) + '</span></li>').join('') + '</ul>';
+  } else h += '<div class="renote">지금 나온 전세가 없어요. 새로 나오면 종으로 알려드려요.</div>';
+  if ((x.trend || []).length >= 2) h += '<div class="rehd">최저 호가 추이</div>' + reSpark(x.trend);
+  h += '<div class="rehd">실거래<small class="lab">국토부 · 최근 1년</small></div>';
+  h += (x.deals || []).length ? '<ul class="reli">' + x.deals.map((dd) => '<li><span class="l">' + esc(dd.d) + ' · ' + esc(dd.fl) + '층' +
+      '<span class="tag ' + (dd.kind === '신규' ? 'nw' : 'pl') + '">' + esc(dd.kind || '-') + '</span><small>' +
+      esc([dd.ex ? '전용 ' + Number(dd.ex).toFixed(1) + '㎡' : '', dd.term ? '기간 ' + dd.term : '', dd.prev ? '종전 ' + eok(dd.prev) : ''].filter(Boolean).join(' · ')) +
+      '</small></span><span class="r num">' + eok(dd.dep) + (dd.rent ? '<small>월 ' + man(dd.rent) + '</small>' : '') + '</span></li>').join('') + '</ul>'
+    : '<div class="renote">최근 1년 전세 실거래가 없어요.</div>';
+  const base = l && l.n ? l.min : (x.dealMed || 0);
+  h += '<div class="rehd">이사 계산기</div><div class="recalc">' +
+    '<div><label>보증금 (억)</label><input class="inp num" id="rcD" inputmode="decimal" value="' + (base ? Math.round(base / 1e6) / 100 : '') + '"></div>' +
+    '<div><label>대출 (억)</label><input class="inp num" id="rcL" inputmode="decimal"></div>' +
+    '<div><label>금리 (%)</label><input class="inp num" id="rcR" inputmode="decimal" value="3.0"></div></div><div class="reout" id="rcO"></div>';
+  h += '<div class="sheet-acts"><a class="btn" style="flex:1;padding:14px 0;font-size:15px;text-align:center;text-decoration:none" href="' + esc(link) + '" target="_blank" rel="noopener">네이버 부동산 ↗</a>' +
+    '<button class="btn primary" id="rcX">닫기</button></div>';
+  openSheet(h);
+  let loanTouched = false;
+  const calc = () => {
+    const dep = Math.round(hnum($('rcD').value) * 1e8);
+    if (!loanTouched) $('rcL').value = dep ? Math.round(Math.min(2.4e8, dep * 0.8) / 1e6) / 100 : '';
+    const loan = Math.round(hnum($('rcL').value) * 1e8), rate = hnum($('rcR').value);
+    const d = reDep(), c = reCost(), need = dep - loan, more = need - d.own, it = Math.round(loan * rate / 100 / 12);
+    $('rcO').innerHTML = '<div class="srow"><span>필요 현금 (보증금 − 대출)</span><span class="num">' + man(need) + '</span></div>' +
+      '<div class="srow"><span>지금 집에서 돌려받는 내 돈</span><span class="num">' + man(d.own) + '</span></div>' +
+      '<div class="srow"><b>' + (more >= 0 ? '더 필요한 돈' : '남는 돈') + '</b><b class="num">' + man(Math.abs(more)) + '</b></div>' +
+      '<div class="srow"><span>월 이자</span><span class="num">' + man(it) + ' <small class="lab">지금 ' + man(c.interest) + '</small></span></div>' +
+      '<div class="renote' + (dep > 5e8 ? ' warn' : '') + '">' + (dep > 5e8 ? '보증금이 5억을 넘으면 신생아 특례 버팀목을 쓸 수 없어요. ' : '') +
+      '신생아 특례 버팀목은 수도권 보증금 5억 이하, 대출은 보증금의 80% 안에서 최대 2.4억이에요. 실제 금리와 한도는 은행 심사로 정해져요.</div>';
+  };
+  $('rcD').oninput = calc; $('rcR').oninput = calc; $('rcL').oninput = () => { loanTouched = true; calc(); };
+  $('rcX').onclick = closeSheet;
+  calc();
+}
+/* 토스 모임통장은 문자가 오지 않아서 직접 적어요 */
+function tossAsset() { return (((S.data && S.data.ov) || {}).assets || []).find((x) => /토스/.test(x.name) && x.kind !== '부채'); }
+function tossSheet() {
+  const a = tossAsset(); if (!a) { toast('토스 모임 항목을 찾지 못했어요'); return; }
+  numSheet(a.name, a.amt, '토스 앱의 모임통장 잔액을 그대로 적어주세요', (v) => write('updateAsset', [S.ym, a.row, v], '저장했어요'));
+}
+
 
 /* 설정 */
 function renderSet() {
@@ -1155,6 +1321,20 @@ function bellItems() {
     if (ch < 0 && t[t.length - 1][0] >= updDay && (!seenT || updT > seenT)) out.push({ k: 'price', t: '가격 내려감', d: esc(i.name.replace(/\s*\(.*\)$/, '')) + ' <b class="pdown nw">▼' + man(-ch) + '</b>', go: 'list', at: t[t.length - 1][0] });
   });
   if (S.baby) bEvents().filter((e) => e.dd <= 3).forEach((e) => out.push({ k: 'event', t: e.dd <= 0 ? '행사 진행 중' : '행사 ' + e.tag, d: esc(e.name) + ' ' + esc(e.label), go: 'list', sticky: true }));
+  // 부동산: 관심 단지에 처음 보는 전세 매물 (마지막 확인이 종을 연 뒤에 들어왔을 때만)
+  ((S.home && S.home.watch) || []).forEach((x) => {
+    const f = x.fresh || []; if (!f.length || !x.last) return;
+    const at = new Date(x.last.at + ':00+09:00').getTime();
+    if (seenT && at <= seenT) return;
+    const mn = Math.min(...f.map((a) => a.p || Infinity));
+    out.push({ k: 'home', t: '관심 단지 새 전세', d: esc(x.name) + ' <b class="nw num">' + eok(mn) + '</b>' + (f.length > 1 ? ' 외 ' + (f.length - 1) + '건' : ''), go: 're', id: x.id, at: x.last.at });
+  });
+  // 토스 모임통장은 문자가 없어서 직접 적어요 → 한 달 넘게 안 고쳤으면 알려드려요
+  const toss = (ovx.assets || []).find((a) => /토스/.test(a.name) && a.kind !== '부채');
+  if (toss) {
+    const days = toss.updated ? (Date.now() - new Date(toss.updated + 'T00:00:00').getTime()) / 864e5 : 999;
+    if (days > 31) out.push({ k: 'toss', sticky: true, t: '토스 모임 잔액 입력', d: toss.updated ? '마지막 입력 ' + esc(toss.updated.slice(5).replace('-', '/')) : '아직 입력 전이에요', go: 'toss' });
+  }
   return out;
 }
 function renderBell() {
@@ -1165,7 +1345,7 @@ function renderBell() {
 }
 function bellSheet() {
   const items = bellItems();
-  const ICO = { rev: '!', plan: '✓', memo: '✎', photo: '▣', price: '↓', event: '◷' };
+  const ICO = { rev: '!', plan: '✓', memo: '✎', photo: '▣', price: '↓', event: '◷', home: '⌂', toss: '₩' };
   openSheet('<h2>알림</h2>' + (items.length ? '<div class="bl">' + items.map((it, i) =>
     '<button class="bli ' + it.k + '" data-bl="' + i + '"><span class="bi">' + ICO[it.k] + '</span><span class="bt"><b>' + it.t + '</b><small>' + it.d + '</small></span><span class="chev">›</span></button>').join('') + '</div>'
     : '<div class="empty">새 알림이 없어요</div>') +
@@ -1177,6 +1357,8 @@ function bellSheet() {
     const it = items[Number(el.dataset.bl)]; closeSheet(); $('sheet').onclick = null;
     if (it.go === 'txrev') { S.led = 'list'; S.filter = 'review'; S.cat = ''; go('tx'); }
     else if (it.go === 'plan') { S.led = 'sum'; go('tx'); setTimeout(() => { const c = $('odCard'); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 350); }
+    else if (it.go === 're') { S.av = 're'; S.reTab = 'watch'; go('asset'); if (it.id) setTimeout(() => reItemSheet(it.id), 350); }
+    else if (it.go === 'toss') { S.av = ''; go('asset'); setTimeout(tossSheet, 350); }
     else { S.bview = it.go; go('baby'); }
   };
 }
@@ -1190,13 +1372,14 @@ function go(tab) {
   window.scrollTo(0, 0);
   render();
   if (tab === 'baby' || tab === 'home') { loadBaby(); loadAlbum(); }
+  if (tab === 'asset') loadHome();
 }
 
 function bind() {
-  $('tabs').onclick = (e) => { const t = e.target.closest('.tab'); if (t) { haptic(); go(t.dataset.t); } };
+  $('tabs').onclick = (e) => { const t = e.target.closest('.tab'); if (t) { haptic(); if (t.dataset.t === 'asset' && S.tab === 'asset') S.av = ''; go(t.dataset.t); } };
   $('prev').onclick = () => loadMonth(ymShift(S.ym, -1));
   $('next').onclick = () => loadMonth(ymShift(S.ym, 1));
-  $('refresh').onclick = () => { S.err = ''; if (S.tab === 'baby') { loadBaby(true); loadAlbum(true); } else { loadMonth(S.ym, true); if (S.tab === 'home') { loadBaby(true); loadAlbum(true); } } };
+  $('refresh').onclick = () => { S.err = ''; if (S.tab === 'baby') { loadBaby(true); loadAlbum(true); } else { loadMonth(S.ym, true); if (S.tab === 'home') { loadBaby(true); loadAlbum(true); } if (S.tab === 'asset') loadHome(true); } };
   $('bell').onclick = () => { haptic(); bellSheet(); };
   $('addBtn').onclick = () => (S.tab === 'baby' ? (S.bview === 'album' ? pickPhotos() : bPlusSheet()) : txSheet(null));
   $('ledSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.led = b.dataset.led; window.scrollTo(0, 0); renderLedger(); };
@@ -1212,9 +1395,13 @@ function bind() {
       try { await bWrite('babyAddMemo', [t, ''], '메모를 남겼어요'); } catch (err) { e.target.disabled = false; }
       return;
     }
-    const el = e.target.closest('[data-ok],[data-okp],[data-edit],[data-cat],[data-go],[data-ym],[data-asset],[data-set],[data-led],[data-bview],[data-bcat],[data-bitem],[data-mact],[data-badd],[data-trip],[data-tripadd],[data-amode],[data-aup],[data-aday],[data-amon],[data-aph],[data-amore]');
+    const el = e.target.closest('[data-ok],[data-okp],[data-edit],[data-cat],[data-go],[data-ym],[data-asset],[data-set],[data-led],[data-bview],[data-bcat],[data-bitem],[data-mact],[data-badd],[data-trip],[data-tripadd],[data-amode],[data-aup],[data-aday],[data-amon],[data-aph],[data-amore],[data-re],[data-reback],[data-retab],[data-reitem]');
     if (!el || el.closest('#sheet')) return;
     if (el.dataset.trip) { tripSheet(el.dataset.trip); return; }
+    if (el.dataset.re) { S.av = 're'; S.reTab = el.dataset.re === 'watch' ? 'watch' : 'home'; window.scrollTo(0, 0); render(); loadHome(); return; }
+    if (el.dataset.reback) { S.av = ''; window.scrollTo(0, 0); render(); return; }
+    if (el.dataset.retab) { S.reTab = el.dataset.retab; render(); return; }
+    if (el.dataset.reitem) { reItemSheet(el.dataset.reitem); return; }
     if (el.dataset.tripadd) { tripEditSheet(null); return; }
     if (el.dataset.led) { S.led = el.dataset.led; window.scrollTo(0, 0); renderLedger(); return; }
     if (el.dataset.bview) { S.bview = el.dataset.bview; render(); if (S.bview === 'album') loadAlbum(); return; }
@@ -1251,7 +1438,7 @@ function bind() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !S.key) { $('gBtn').disabled = false; claimLogin(); }
     if (document.visibilityState === 'visible' && S.key && S.ym && (!S.fetchedAt[S.ym] || Date.now() - S.fetchedAt[S.ym] > 60000)) loadMonth(S.ym, true);
-    if (document.visibilityState === 'visible' && S.key) { loadBaby(); loadAlbum(); }
+    if (document.visibilityState === 'visible' && S.key) { loadBaby(); loadAlbum(); loadHome(); }
   });
   window.addEventListener('online', () => { S.err = ''; loadMonth(S.ym, true); });
   $('gBtn').onclick = googleLogin;
