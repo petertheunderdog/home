@@ -35,13 +35,14 @@
   <main id="main">
     <section class="pg on" data-p="home" id="pgHome"></section>
     <section class="pg" data-p="tx" id="pgTx">
-      <div class="seg pseg" id="ledSeg"><button data-led="sum" class="on">요약</button><button data-led="list">내역</button></div>
+      <div class="seg pseg" id="ledSeg"><button data-led="sum" class="on">요약</button><button data-led="list">거래내역</button><button data-led="asset">자산</button></div>
       <div id="ledSum"></div>
       <div id="ledList" hidden>
         <div class="search"><input id="q" type="search" placeholder="가맹점, 내용, 금액 검색" autocomplete="off"></div>
         <div class="chips" id="txChips"></div>
         <div id="txList"></div>
       </div>
+      <div id="ledAsset" hidden></div>
     </section>
     <section class="pg" data-p="asset" id="pgAsset"></section>
     <section class="pg" data-p="baby" id="pgBaby"></section>
@@ -49,8 +50,8 @@
   </main>
   <nav id="tabs">
     <button class="tab on" data-t="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6h-6v6H4.5a1 1 0 0 1-1-1z"/></svg><span>홈</span></button>
-    <button class="tab" data-t="tx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg><span>가계부</span></button>
-    <button class="tab" data-t="asset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"/><path d="M5 16l4.5-5 3.5 3 6-7"/><path d="M15 7h4v4"/></svg><span>자산</span></button>
+    <button class="tab" data-t="tx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h12v3"/><path d="M3.5 7.5v10.5a1.5 1.5 0 0 0 1.5 1.5h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5.5a2 2 0 0 1-2-2"/><path d="M16 14h.01"/></svg><span>금융</span></button>
+    <button class="tab" data-t="asset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20.5h16"/><path d="M6 20.5V6.5l6-3 6 3v14"/><path d="M9.5 9h.01M14.5 9h.01M9.5 12.5h.01M14.5 12.5h.01M10.5 20.5v-4h3v4"/></svg><span>부동산</span></button>
     <button class="tab" data-t="baby"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v6h8a7.5 7.5 0 0 0-8-6z"/><path d="M2.5 6H5l1.6 5.4A3 3 0 0 0 9.5 13.5H17a3 3 0 0 0 3-3V10"/><circle cx="9" cy="18.5" r="1.8"/><circle cx="17" cy="18.5" r="1.8"/></svg><span>출산준비</span></button>
     <button class="tab" data-t="set"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span>설정</span></button>
   </nav>
@@ -75,6 +76,6 @@
 <div id="sheet" aria-modal="true" role="dialog"></div>
 <div id="toast"></div>
 
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>

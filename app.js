@@ -2,7 +2,7 @@
  * 데이터는 구글 시트(Apps Script API)에 있고, 이 앱은 화면만 담당해요.
  * 열 때는 폰에 저장해 둔 마지막 화면을 바로 보여주고, 뒤에서 최신 데이터를 받아와요. */
 'use strict';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const API = 'https://script.google.com/macros/s/AKfycbyxgtCCZJEixEnxgHr_g-XbBrFy4j7oqd0GTJ7GK29Z3okMu5Kk8JN_FBFjkBSBsMXkdg/exec';
 const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1O9fVSgn2GEPlz2eURBd0J_kQzQH5vuwphPRmo1yAco4/edit';
 const GUBUN_ORDER = ['변동', '고정', '수입', '회사경비', '저축'];
@@ -16,7 +16,7 @@ const S = {
   ym: null, data: null, tab: 'home', led: 'sum',
   baby: readJ('gb.baby'), babyAt: 0, bview: 'list', bcat: 'all', bopen: {},
   alb: readJ('gb.alb'), albAt: 0, thumbs: {}, albMode: 'cal', albYm: null, albDay: null, albLimit: 60,
-  home: readJ('gb.home'), homeAt: 0, av: '', reTab: 'home',
+  home: readJ('gb.home'), homeAt: 0, reTab: 'home',
   filter: 'all', cat: '', q: '',
   loading: 0, fetchedAt: {}, err: ''
 };
@@ -144,6 +144,7 @@ function render() {
   renderHeader();
   renderStatus();
   if (S.tab === 'baby') { renderBaby(); return; }
+  if (S.tab === 'asset') { renderRe(); return; }
   if (!S.data) { renderSkeleton(); return; }
   if (S.tab === 'home') renderHome();
   if (S.tab === 'tx') renderLedger();
@@ -152,11 +153,11 @@ function render() {
 }
 
 function renderHeader() {
-  const monthTab = S.tab === 'tx';
+  const monthTab = S.tab === 'tx' && S.led !== 'asset';
   $('prev').style.display = monthTab ? '' : 'none';
   $('next').style.display = monthTab ? '' : 'none';
-  $('title').textContent = monthTab ? ymLabel(S.ym) + ' 가계부' : ({ home: '차곡', asset: S.av === 're' ? '부동산' : '자산', baby: '출산준비', set: '설정' }[S.tab] || '');
-  $('addBtn').style.visibility = S.tab === 'set' || S.tab === 'asset' ? 'hidden' : 'visible';
+  $('title').textContent = monthTab ? ymLabel(S.ym) + ' 금융' : ({ home: '차곡', tx: '금융', asset: '부동산', baby: '출산준비', set: '설정' }[S.tab] || '');
+  $('addBtn').style.visibility = S.tab === 'set' || S.tab === 'asset' || (S.tab === 'tx' && S.led === 'asset') ? 'hidden' : 'visible';
   $('addBtn').setAttribute('aria-label', S.tab === 'baby' ? '메모 · 살 것 추가' : '거래 추가');
   renderBell();
 }
@@ -184,7 +185,8 @@ function renderLedger() {
   [...$('ledSeg').children].forEach((b) => b.classList.toggle('on', b.dataset.led === S.led));
   $('ledSum').hidden = S.led !== 'sum';
   $('ledList').hidden = S.led !== 'list';
-  if (S.led === 'sum') renderLedgerSum(); else renderTx();
+  $('ledAsset').hidden = S.led !== 'asset';
+  if (S.led === 'sum') renderLedgerSum(); else if (S.led === 'asset') renderAsset(); else renderTx();
 }
 /* 이번 달인데 아직 수입이 없으면 '월급 입금 전'으로 보고, 남은 돈 마이너스를 빨간색으로 겁주지 않아요 */
 function prePay(d) { return !!d && d.month === ymOf(new Date()) && !(d.income > 0); }
@@ -277,7 +279,7 @@ function renderHome() {
     (v > budget ? '<span class="bad nw">변동 예산</span> <span class="bad nw">' + man(v - budget) + ' 초과</span>' : '<span class="good nw">변동 예산</span> <span class="good nw">' + man(budget - v) + ' 남음</span>') : '<span class="nw">변동 ' + man(v) + '</span> · <span class="nw">고정 ' + man(d.fixed || 0) + '</span>';
   h += '<div class="tiles">' +
     tile('tx', IC.tx, ymLabel(S.ym) + ' 총지출', man(spendAll), bsub) +
-    tile('asset', IC.asset, '순자산', man(t.net), chg) +
+    tile('txasset', IC.asset, '순자산', man(t.net), chg) +
     tile('tx', '', '이번 달 남은 돈', '<span class="' + (d.remain < 0 && !prePay(d) ? 'neg' : '') + '">' + man(d.remain) + '</span>', prePay(d) ? '<span class="nw">월급 입금 전</span> · <span class="nw">지출 ' + man(spendAll) + '</span>' : '<span class="nw">수입 ' + man(d.income) + '</span> · <span class="nw">지출 ' + man(spendAll) + '</span>') +
     tile(reviews ? 'txrev' : 'tx', '', '확인할 거래', reviews ? '<span class="warn">' + reviews + '건</span>' : '없음', reviews ? '눌러서 바로 확인' : '모두 정리됐어요', reviews ? 'alert' : '') +
     '</div>';
@@ -343,7 +345,6 @@ function renderTx() {
 
 /* 자산 */
 function renderAsset() {
-  if (S.av === 're') { renderRe(); return; }
   const ov = S.data.ov || {}, t = ov.totals || { asset: 0, debt: 0, net: 0 };
   const hist = ov.hist || [];
   let chg = '';
@@ -351,17 +352,25 @@ function renderAsset() {
     const a = ov.change30.amt, cl = a > 0 ? 'up' : a < 0 ? 'down' : 'flat';
     chg = '<div class="chg ' + cl + '">' + (a > 0 ? '▲ ' : a < 0 ? '▼ ' : '') + won(Math.abs(a)) + ' <span style="color:var(--ink3);font-weight:500">' + esc(ov.change30.from.slice(5).replace('-', '/')) + ' 대비</span></div>';
   }
-  const assets = (ov.assets || []).filter((a) => a.kind !== '부채'), debts = (ov.assets || []).filter((a) => a.kind === '부채');
+  // 전세보증금 · 전세대출은 부동산으로 묶고, 나머지(통장 · 저축 · 대출)를 금융으로 보여줘요
+  const isRe = (a) => /전세|보증금|버팀목/.test(a.name);
+  const all = ov.assets || [];
+  const assets = all.filter((a) => a.kind !== '부채' && !isRe(a)), debts = all.filter((a) => a.kind === '부채' && !isRe(a));
+  const reRows = all.filter(isRe);
+  const sum = (l) => l.reduce((s, a) => s + (Number(a.amt) || 0), 0);
+  const reNet = sum(reRows.filter((a) => a.kind !== '부채')) - sum(reRows.filter((a) => a.kind === '부채'));
+  const finNet = sum(assets) - sum(debts);
   const row = (a) => '<div class="arow" data-asset="' + a.row + '"><div><div class="nm">' + esc(a.name) + (a.mode === '문자' ? '<span class="tag auto">문자 자동</span>' : '') + '</div>' +
     '<div class="m">' + esc([a.org, a.updated ? a.updated.slice(5).replace('-', '/') + ' 기준' : '값 없음'].filter(Boolean).join(' · ')) + '</div></div>' +
     '<div class="a num' + (a.kind === '부채' ? ' neg' : '') + '">' + num(a.amt) + '</div></div>';
-  let h = '<div class="card"><div class="lab">순자산</div><div class="big num">' + won(t.net) + '</div>' + chg + spark(hist) +
-    '<div class="sub">총자산 <b class="num">' + man(t.asset) + '</b> · 총부채 <b class="num">' + man(t.debt) + '</b></div></div>';
-  h += reCard();
-  h += '<div class="card"><h3 class="sec">자산 <small class="num">' + man(t.asset) + '</small></h3>' + (assets.map(row).join('') || '<div class="empty">없음</div>') + '</div>';
-  h += '<div class="card"><h3 class="sec">부채 <small class="num">' + man(t.debt) + '</small></h3>' + (debts.map(row).join('') || '<div class="empty">없음</div>') + '</div>';
+  let h = '<div class="card"><div class="lab">순자산 (금융 + 부동산)</div><div class="big num">' + won(t.net) + '</div>' + chg + spark(hist) +
+    '<div class="sub">금융 <b class="num">' + man(finNet) + '</b> · 부동산 <b class="num">' + man(reNet) + '</b></div></div>';
+  h += '<div class="card"><h3 class="sec">통장 · 저축 <small class="num">' + man(sum(assets)) + '</small></h3>' + (assets.map(row).join('') || '<div class="empty">없음</div>') + '</div>';
+  h += '<div class="card"><h3 class="sec">부채 <small class="num">' + man(sum(debts)) + '</small></h3>' + (debts.map(row).join('') || '<div class="empty">없음</div>') + '</div>';
+  if (reRows.length) h += '<div class="card"><h3 class="sec">부동산 <button data-go="asset">' + man(reNet) + ' ›</button></h3>' + reRows.map(row).join('') +
+    '<div class="sub">보증금에서 전세대출을 뺀 내 돈이에요 · 자세한 건 부동산 탭에서</div></div>';
   h += '<div class="foot">금액을 누르면 고칠 수 있어요 · 순자산은 하루 단위로 기록돼요</div>';
-  $('pgAsset').innerHTML = h;
+  $('ledAsset').innerHTML = h;
 }
 function spark(h) {
   if (h.length < 2) return '<div class="sub">기록이 쌓이면 추이가 보여요</div>';
@@ -400,7 +409,7 @@ async function loadHome(force) {
     const d = await api('homeGet');
     S.home = d; writeJ('gb.home', d);
     if (S.tab === 'asset') render(); else renderBell();
-  } catch (e) { S.homeAt = 0; if (S.tab === 'asset' && S.av === 're') toast(e.message); }
+  } catch (e) { S.homeAt = 0; if (S.tab === 'asset') toast(e.message); }
 }
 function hv(k) { const H = (S.home && S.home.home) || {}; return H[k] ? H[k].v : ''; }
 function hm(k) { const H = (S.home && S.home.home) || {}; return H[k] ? H[k].m : ''; }
@@ -432,8 +441,7 @@ function reCard() {
 }
 function renderRe() {
   const f = reFresh();
-  let h = '<button class="reback" data-reback="1">‹ 자산</button>' +
-    '<div class="seg pseg"><button data-retab="home" class="' + (S.reTab === 'home' ? 'on' : '') + '">현재 거주지</button>' +
+  let h = '<div class="seg pseg"><button data-retab="home" class="' + (S.reTab === 'home' ? 'on' : '') + '">현재 거주지</button>' +
     '<button data-retab="watch" class="' + (S.reTab === 'watch' ? 'on' : '') + '">관심 매물' + (f ? '<span class="cnt">' + f + '</span>' : '') + '</button></div>';
   if (!S.home) h += '<div class="card"><div class="skel" style="width:40%"></div><div class="skel" style="height:34px;width:70%"></div><div class="skel"></div></div>';
   else h += S.reTab === 'watch' ? reWatchView() : reHomeView();
@@ -451,7 +459,7 @@ function reHomeView() {
   h += '<div class="card"><h3 class="sec">보증금</h3>' +
     '<div class="srow"><span>계약서 금액</span><span class="num">' + man(d.contract) + '</span></div>' +
     (d.extra ? '<div class="srow"><span>추가 지급' + (hm('추가 지급') ? '<div class="lab" style="font-size:12px">' + esc(hm('추가 지급')) + '</div>' : '') + '</span><span class="num">' + man(d.extra) + '</span></div>' : '') + '</div>';
-  h += '<div class="card"><h3 class="sec">매달 드는 돈 <small>' + (c.fromLedger ? '가계부 최근 3개월 평균' : '') + '</small></h3>' +
+  h += '<div class="card"><h3 class="sec">매달 드는 돈 <small>' + (c.fromLedger ? '최근 3개월 거래 평균' : '') + '</small></h3>' +
     '<div class="srow"><span>전세 이자<div class="lab" style="font-size:12px">' + esc([hm('대출') || '대출', man(d.loan), hv('대출 금리') ? '금리 ' + hv('대출 금리') + '%' : ''].filter(Boolean).join(' · ')) + '</div></span><span class="num">' + man(c.interest) + '</span></div>' +
     '<div class="srow"><span>관리비</span><span class="num">' + man(c.mgmt) + '</span></div>' +
     '<div class="srow"><b>합계</b><b class="num">' + man(c.total) + '</b></div></div>';
@@ -1357,8 +1365,8 @@ function bellSheet() {
     const it = items[Number(el.dataset.bl)]; closeSheet(); $('sheet').onclick = null;
     if (it.go === 'txrev') { S.led = 'list'; S.filter = 'review'; S.cat = ''; go('tx'); }
     else if (it.go === 'plan') { S.led = 'sum'; go('tx'); setTimeout(() => { const c = $('odCard'); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 350); }
-    else if (it.go === 're') { S.av = 're'; S.reTab = 'watch'; go('asset'); if (it.id) setTimeout(() => reItemSheet(it.id), 350); }
-    else if (it.go === 'toss') { S.av = ''; go('asset'); setTimeout(tossSheet, 350); }
+    else if (it.go === 're') { S.reTab = 'watch'; go('asset'); if (it.id) setTimeout(() => reItemSheet(it.id), 350); }
+    else if (it.go === 'toss') { S.led = 'asset'; go('tx'); setTimeout(tossSheet, 350); }
     else { S.bview = it.go; go('baby'); }
   };
 }
@@ -1376,13 +1384,13 @@ function go(tab) {
 }
 
 function bind() {
-  $('tabs').onclick = (e) => { const t = e.target.closest('.tab'); if (t) { haptic(); if (t.dataset.t === 'asset' && S.tab === 'asset') S.av = ''; go(t.dataset.t); } };
+  $('tabs').onclick = (e) => { const t = e.target.closest('.tab'); if (t) { haptic(); go(t.dataset.t); } };
   $('prev').onclick = () => loadMonth(ymShift(S.ym, -1));
   $('next').onclick = () => loadMonth(ymShift(S.ym, 1));
   $('refresh').onclick = () => { S.err = ''; if (S.tab === 'baby') { loadBaby(true); loadAlbum(true); } else { loadMonth(S.ym, true); if (S.tab === 'home') { loadBaby(true); loadAlbum(true); } if (S.tab === 'asset') loadHome(true); } };
   $('bell').onclick = () => { haptic(); bellSheet(); };
   $('addBtn').onclick = () => (S.tab === 'baby' ? (S.bview === 'album' ? pickPhotos() : bPlusSheet()) : txSheet(null));
-  $('ledSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.led = b.dataset.led; window.scrollTo(0, 0); renderLedger(); };
+  $('ledSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.led = b.dataset.led; window.scrollTo(0, 0); render(); };
   document.addEventListener('toggle', (e) => { const t = e.target; if (t.dataset && t.dataset.bshops) S.bopen[t.dataset.bshops] = t.open; }, true);
   $('scrim').onclick = closeSheet;
   $('q').oninput = () => { S.q = $('q').value; renderTx(); };
@@ -1398,12 +1406,11 @@ function bind() {
     const el = e.target.closest('[data-ok],[data-okp],[data-edit],[data-cat],[data-go],[data-ym],[data-asset],[data-set],[data-led],[data-bview],[data-bcat],[data-bitem],[data-mact],[data-badd],[data-trip],[data-tripadd],[data-amode],[data-aup],[data-aday],[data-amon],[data-aph],[data-amore],[data-re],[data-reback],[data-retab],[data-reitem]');
     if (!el || el.closest('#sheet')) return;
     if (el.dataset.trip) { tripSheet(el.dataset.trip); return; }
-    if (el.dataset.re) { S.av = 're'; S.reTab = el.dataset.re === 'watch' ? 'watch' : 'home'; window.scrollTo(0, 0); render(); loadHome(); return; }
-    if (el.dataset.reback) { S.av = ''; window.scrollTo(0, 0); render(); return; }
+    if (el.dataset.re) { S.reTab = el.dataset.re === 'watch' ? 'watch' : 'home'; go('asset'); return; }
     if (el.dataset.retab) { S.reTab = el.dataset.retab; render(); return; }
     if (el.dataset.reitem) { reItemSheet(el.dataset.reitem); return; }
     if (el.dataset.tripadd) { tripEditSheet(null); return; }
-    if (el.dataset.led) { S.led = el.dataset.led; window.scrollTo(0, 0); renderLedger(); return; }
+    if (el.dataset.led) { S.led = el.dataset.led; window.scrollTo(0, 0); render(); return; }
     if (el.dataset.bview) { S.bview = el.dataset.bview; render(); if (S.bview === 'album') loadAlbum(); return; }
     if (el.dataset.amode) { S.albMode = el.dataset.amode; render(); return; }
     if (el.dataset.aup) { pickPhotos(); return; }
@@ -1417,6 +1424,7 @@ function bind() {
     if (el.dataset.badd) { bAddSheet(); return; }
     if (el.dataset.set === 'due') { dueSheet(); return; }
     if (el.dataset.go === 'txrev') { S.led = 'list'; S.filter = 'review'; S.cat = ''; go('tx'); return; }
+    if (el.dataset.go === 'txasset') { S.led = 'asset'; go('tx'); return; }
     if (el.dataset.go && el.dataset.led2) { S.led = el.dataset.led2; }
     if (el.dataset.go && el.dataset.bv) { S.bview = el.dataset.bv; }
     if (el.dataset.okp) { el.disabled = true; await write('confirmTx', [S.ym, Number(el.dataset.okp)], '확정했어요'); return; }
