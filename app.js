@@ -2,7 +2,7 @@
  * 데이터는 구글 시트(Apps Script API)에 있고, 이 앱은 화면만 담당해요.
  * 열 때는 폰에 저장해 둔 마지막 화면을 바로 보여주고, 뒤에서 최신 데이터를 받아와요. */
 'use strict';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const API = 'https://script.google.com/macros/s/AKfycbyxgtCCZJEixEnxgHr_g-XbBrFy4j7oqd0GTJ7GK29Z3okMu5Kk8JN_FBFjkBSBsMXkdg/exec';
 const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1O9fVSgn2GEPlz2eURBd0J_kQzQH5vuwphPRmo1yAco4/edit';
 const GUBUN_ORDER = ['변동', '고정', '수입', '회사경비', '저축'];
@@ -156,7 +156,7 @@ function renderHeader() {
   const monthTab = S.tab === 'tx' && S.led !== 'asset';
   $('prev').style.display = monthTab ? '' : 'none';
   $('next').style.display = monthTab ? '' : 'none';
-  $('title').textContent = monthTab ? ymLabel(S.ym) + ' 금융' : ({ home: '차곡', tx: '금융', asset: '부동산', baby: '출산준비', set: '설정' }[S.tab] || '');
+  $('title').textContent = monthTab ? ymLabel(S.ym) + ' 금융' : ({ home: '차곡', tx: '금융', asset: '부동산', baby: '짹짹이', set: '설정' }[S.tab] || '');
   $('addBtn').style.visibility = S.tab === 'set' || S.tab === 'asset' || (S.tab === 'tx' && S.led === 'asset') ? 'hidden' : 'visible';
   $('addBtn').setAttribute('aria-label', S.tab === 'baby' ? '메모 · 살 것 추가' : '거래 추가');
   renderBell();
@@ -292,7 +292,7 @@ function renderHome() {
     if (drops.length) lines.push('<div class="hl1"><span class="k">가격</span><span class="hn">' + esc(drops[0].name.replace(/\s*\(.*\)$/, '')) + ' <b class="pdown">▼' + man(-bChange(drops[0])) + '</b>' + (drops.length > 1 ? ' 외 ' + (drops.length - 1) + '개' : '') + '</span></div>');
     if (ev.length) lines.push('<div class="hl1"><span class="k">행사</span><span class="hn">' + esc(ev[0].name) + ' ' + esc(ev[0].label) + '</span><b>' + esc(ev[0].tag) + '</b></div>');
     if (memos.length) lines.push('<div class="hl1" data-go="baby" data-bv="memo"><span class="k">메모</span>' + bWhoChip(memos[0].by) + '<span class="hn">' + esc(memos[0].text.split('\n')[0]) + '</span>' + (memos.length > 1 ? '<b class="cnt">' + memos.length + '</b>' : '') + '</div>');
-    h += '<div class="card hsec cmp" data-go="baby"><h3 class="sec"><span class="st">' + IC.baby + '출산준비</span><span class="hsum">확정 ' + sm.conf.length + ' · 완료 ' + sm.done.length + ' · 후보 ' + sm.cand.length + '<span class="chev">›</span></span></h3>' +
+    h += '<div class="card hsec cmp" data-go="baby"><h3 class="sec"><span class="st">' + IC.baby + '짹짹이</span><span class="hsum">확정 ' + sm.conf.length + ' · 완료 ' + sm.done.length + ' · 후보 ' + sm.cand.length + '<span class="chev">›</span></span></h3>' +
       '<div class="picks">' + sm.conf.slice(0, 4).map((i) => { const b = bBest(i); return '<div class="pick">' + bImg(i, 'hph') + '<div><div class="pn">' + esc(i.name.replace(/\s*\(.*\)$/, '')) + '</div><b class="num">' + (b ? man(b.p) : '확인 중') + '</b></div></div>'; }).join('') +
       (sm.conf.length ? '' : '<div class="ts">아직 구매 확정한 품목이 없어요</div>') + '</div>' +
       (sm.confKnown ? '<div class="ts tot">확정 ' + sm.conf.length + '개 지금 사면 <b class="num">' + man(sm.confSum) + '원</b></div>' : '') +
@@ -561,7 +561,7 @@ function renderSet() {
     '<div class="srow link" data-set="save"><span>저축 계획</span><span class="r num">' + won(sp.total) + ' · ' + esc(lb[0]) + ' ' + sp.parkPct + '%</span></div>' +
     '<div class="srow link" data-set="carry"><span>지난달 고정지출 이어받기</span><span class="r">이미 있으면 건너뜀</span></div></div>';
   const bm = (S.baby && S.baby.meta) || {};
-  h += '<div class="card"><h3 class="sec">출산준비</h3>' +
+  h += '<div class="card"><h3 class="sec">짹짹이</h3>' +
     '<div class="srow link" data-set="due"><span>출산 예정일</span><span class="r num">' + esc(bm.dueDate || '정하기') + '</span></div>' +
     '<div class="srow"><span>' + dot(bm.updated && Date.now() - new Date(bm.updated).getTime() < 36 * 3600e3) + '가격 확인 (맥 · 매일 오전 9시)</span><span class="r">' + (bm.updated ? ago(bm.updated) : '기록 없음') + '</span></div></div>';
   h += '<div class="card"><h3 class="sec">바로가기</h3>' +
@@ -854,7 +854,7 @@ function renderBaby() {
   let h = '<div class="card bhero">' +
     (due ? '<div class="lab">짹짹이 만나기까지</div><div class="big num">' + (due.left > 0 ? 'D-' + due.left : due.left === 0 ? 'D-day' : 'D+' + (-due.left)) + '</div>' +
       '<div class="sub">예정일 ' + esc(due.due.slice(5).replace('-', '/')) + (due.left > 0 && due.w >= 0 ? ' · 임신 ' + due.w + '주 ' + due.d + '일' : '') + '</div>'
-      : '<div class="lab">출산준비</div><div class="sub link" data-set="due">예정일을 넣으면 D-day가 보여요 ›</div>') +
+      : '<div class="lab">짹짹이</div><div class="sub link" data-set="due">예정일을 넣으면 D-day가 보여요 ›</div>') +
     '<div class="grid3">' +
     '<div><div class="lab">구매 확정</div><div class="v num">' + sm.conf.length + '개</div><div class="s">' + (sm.confKnown ? '지금 최저 ' + man(sm.confSum) : '가격 확인 중') + '</div></div>' +
     '<div><div class="lab">구매 완료</div><div class="v num">' + sm.done.length + '개</div><div class="s">' + (sm.paid ? man(sm.paid) + '원 결제' : '-') + '</div></div>' +
@@ -1058,7 +1058,7 @@ function bPlusSheet() {
 
 function dueSheet() {
   const cur = (S.baby && S.baby.meta && S.baby.meta.dueDate) || '';
-  openSheet('<h2>출산 예정일</h2><div class="lab" style="margin:-6px 0 10px">홈과 출산준비 탭에 D-day와 임신 주수가 보여요</div>' +
+  openSheet('<h2>출산 예정일</h2><div class="lab" style="margin:-6px 0 10px">홈과 짹짹이 탭에 D-day와 임신 주수가 보여요</div>' +
     '<input class="inp" id="dD" type="date" value="' + esc(cur) + '">' +
     '<div class="sheet-acts"><button class="btn" id="dC">취소</button><button class="btn primary" id="dS">저장</button></div>');
   $('dC').onclick = closeSheet;
