@@ -2,7 +2,7 @@
  * 데이터는 구글 시트(Apps Script API)에 있고, 이 앱은 화면만 담당해요.
  * 열 때는 폰에 저장해 둔 마지막 화면을 바로 보여주고, 뒤에서 최신 데이터를 받아와요. */
 'use strict';
-const VERSION = '1.6.1';
+const VERSION = '1.6.1.1';
 const API = 'https://script.google.com/macros/s/AKfycbyxgtCCZJEixEnxgHr_g-XbBrFy4j7oqd0GTJ7GK29Z3okMu5Kk8JN_FBFjkBSBsMXkdg/exec';
 const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1O9fVSgn2GEPlz2eURBd0J_kQzQH5vuwphPRmo1yAco4/edit';
 const GUBUN_ORDER = ['변동', '고정', '수입', '회사경비', '저축'];
@@ -424,6 +424,7 @@ function reCost() {
 /* 4.15억처럼 억 단위로 짧게 */
 function eok(n) { n = Number(n) || 0; return n >= 1e8 ? (Math.round(n / 1e6) / 100).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + '억' : man(n); }
 function kmOrM(m) { m = Number(m) || 0; return m >= 1000 ? (Math.round(m / 100) / 10) + 'km' : m + 'm'; }
+function reT(s) { return s ? new Date(s + ':00+09:00').getTime() : 0; }
 function reFresh() { return ((S.home && S.home.watch) || []).reduce((s, x) => s + ((x.fresh || []).length), 0); }
 function reTypeLine(x) {
   return [x.ex ? '전용 ' + Math.round(x.ex) + '㎡' : '', (x.room ? '방' + x.room : '') + (x.bath ? ' 욕' + x.bath : ''),
@@ -500,7 +501,8 @@ function reItemSheet(id) {
   h += '<div class="rehd">지금 나온 전세' + (l ? '<small class="lab">' + esc(ago(l.at + ':00+09:00')) + ' 확인</small>' : '') + '</div>';
   if (l && l.n) {
     h += '<ul class="reli">' + l.list.map((a) => '<li><span class="l"><a href="' + esc(link + '&articleNo=' + a.no) + '" target="_blank" rel="noopener">' +
-      esc([a.tp, a.fl ? a.fl + '층' : '', a.dir].filter(Boolean).join(' · ')) + ' ↗</a>' + (fr[a.no] ? '<span class="tag nw">새 매물</span>' : '') +
+      esc([a.tp, a.fl ? a.fl + '층' : '', a.dir].filter(Boolean).join(' · ')) + ' ↗</a>' + (fr[a.no] || (a.f && reT(a.f) > Date.now() - 3 * 864e5) ? '<span class="tag nw">새 매물</span>' : '') +
+      (a.pp && a.da && reT(a.da) > Date.now() - 14 * 864e5 ? '<span class="tag nw">▼' + man(a.pp - a.p) + '</span>' : '') +
       '<small>' + esc(a.desc || '') + '</small></span><span class="r num">' + eok(a.p) + '</span></li>').join('') + '</ul>';
   } else h += '<div class="renote">지금 나온 전세가 없어요. 새로 나오면 종으로 알려드려요.</div>';
   if ((x.trend || []).length >= 2) h += '<div class="rehd">최저 호가 추이</div>' + reSpark(x.trend);
@@ -1329,13 +1331,15 @@ function bellItems() {
     if (ch < 0 && t[t.length - 1][0] >= updDay && (!seenT || updT > seenT)) out.push({ k: 'price', t: '가격 내려감', d: esc(i.name.replace(/\s*\(.*\)$/, '')) + ' <b class="pdown nw">▼' + man(-ch) + '</b>', go: 'list', at: t[t.length - 1][0] });
   });
   if (S.baby) bEvents().filter((e) => e.dd <= 3).forEach((e) => out.push({ k: 'event', t: e.dd <= 0 ? '행사 진행 중' : '행사 ' + e.tag, d: esc(e.name) + ' ' + esc(e.label), go: 'list', sticky: true }));
-  // 부동산: 관심 단지에 처음 보는 전세 매물 (마지막 확인이 종을 연 뒤에 들어왔을 때만)
+  // 부동산: 관심 단지 새 전세(가격 상관없이)와 가격 인하 (종을 연 뒤에 생긴 것, 최근 7일)
+  // 서버가 매물마다 f(처음 본 시각), pp/da(내리기 전 가격, 내린 시각)를 붙여 줘요. 표시가 없는 옛 기록은 예전처럼 fresh로 판단해요.
   ((S.home && S.home.watch) || []).forEach((x) => {
-    const f = x.fresh || []; if (!f.length || !x.last) return;
-    const at = new Date(x.last.at + ':00+09:00').getTime();
-    if (seenT && at <= seenT) return;
-    const mn = Math.min(...f.map((a) => a.p || Infinity));
-    out.push({ k: 'home', t: '관심 단지 새 전세', d: esc(x.name) + ' <b class="nw num">' + eok(mn) + '</b>' + (f.length > 1 ? ' 외 ' + (f.length - 1) + '건' : ''), go: 're', id: x.id, at: x.last.at });
+    const l = x.last; if (!l) return;
+    const lastT = reT(l.at), wk = Date.now() - 7 * 864e5, fr = {}; (x.fresh || []).forEach((a) => { fr[a.no] = 1; });
+    const nw = (l.list || []).filter((a) => a.f ? (reT(a.f) > seenT && reT(a.f) > wk) : (fr[a.no] && (!seenT || lastT > seenT)));
+    if (nw.length) out.push({ k: 'home', t: '관심 단지 새 전세', d: esc(x.name) + ' <b class="nw num">' + eok(Math.min(...nw.map((a) => a.p || Infinity))) + '</b>' + (nw.length > 1 ? ' 외 ' + (nw.length - 1) + '건' : ''), go: 're', id: x.id, at: l.at });
+    const dn = (l.list || []).filter((a) => a.pp && a.da && reT(a.da) > seenT && reT(a.da) > wk);
+    if (dn.length) out.push({ k: 'home', t: '관심 단지 가격 인하', d: esc(x.name) + ' ' + eok(dn[0].p) + ' <b class="pdown nw">▼' + man(dn[0].pp - dn[0].p) + '</b>' + (dn.length > 1 ? ' 외 ' + (dn.length - 1) + '건' : ''), go: 're', id: x.id, at: dn[0].da });
   });
   // 토스 모임통장은 문자가 없어서 직접 적어요 → 한 달 넘게 안 고쳤으면 알려드려요
   const toss = (ovx.assets || []).find((a) => /토스/.test(a.name) && a.kind !== '부채');
