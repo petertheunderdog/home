@@ -2,7 +2,7 @@
  * 데이터는 구글 시트(Apps Script API)에 있고, 이 앱은 화면만 담당해요.
  * 열 때는 폰에 저장해 둔 마지막 화면을 바로 보여주고, 뒤에서 최신 데이터를 받아와요. */
 'use strict';
-const VERSION = '1.6.2';
+const VERSION = '1.6.3';
 const API = 'https://script.google.com/macros/s/AKfycbyxgtCCZJEixEnxgHr_g-XbBrFy4j7oqd0GTJ7GK29Z3okMu5Kk8JN_FBFjkBSBsMXkdg/exec';
 const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1O9fVSgn2GEPlz2eURBd0J_kQzQH5vuwphPRmo1yAco4/edit';
 const GUBUN_ORDER = ['변동', '고정', '수입', '회사경비', '저축'];
@@ -14,7 +14,7 @@ const S = {
   user: localStorage.getItem('gb.user') || '',
   cfg: readJ('gb.cfg'),
   ym: null, data: null, tab: 'home', led: 'sum',
-  baby: readJ('gb.baby'), babyAt: 0, bview: 'list', bcat: 'all', bopen: {},
+  baby: bNorm(readJ('gb.baby')), babyAt: 0, bview: 'list', bcat: 'all', bopen: {},
   alb: readJ('gb.alb'), albAt: 0, thumbs: {}, albMode: 'cal', albYm: null, albDay: null, albLimit: 60,
   home: readJ('gb.home'), homeAt: 0, reTab: 'home',
   filter: 'all', cat: '', q: '',
@@ -284,9 +284,9 @@ function dkBabyCard() {
   const sm = bSummary(), due = bDue(), memos = (S.baby.memos || []).filter((m) => m.st === '열림');
   let h = '<div class="card dkCard dkBabyC"><div class="dkCH"><h3>짹짹이</h3>' + (due ? '<span class="dkMeta"><b>' + dkDday(due) + '</b>' + (due.left > 0 && due.w >= 0 ? ' · 임신 ' + due.w + '주 ' + due.d + '일' : '') + '</span>' : '') + '</div>';
   h += homePhotos();
-  h += '<div class="dkTri"><div><b class="num">' + sm.conf.length + '</b><span>구매 확정</span></div><div><b class="num">' + sm.done.length + '</b><span>구매 완료</span></div><div><b class="num">' + sm.cand.length + '</b><span>후보</span></div></div>';
+  h += '<div class="dkTri"><div><b class="num">' + sm.conf.length + '</b><span>구매 예정</span></div><div><b class="num">' + sm.done.length + '</b><span>구매 완료</span></div><div><b class="num">' + sm.cand.length + '</b><span>후보</span></div></div>';
   if (sm.conf.length) h += '<div class="dkPicks">' + sm.conf.slice(0, 4).map((i) => { const b = bBest(i); return '<div class="dkPick" data-dkb="' + esc(i.id) + '"><span class="nm">' + esc(i.name.replace(/\s*\(.*\)$/, '')) + '</span><b class="num' + (b ? '' : ' na') + '">' + (b ? man(b.p) : '확인 중') + '</b></div>'; }).join('') + '</div>';
-  if (sm.confKnown) h += '<div class="dkSum"><span>확정 ' + sm.conf.length + '개 지금 사면</span><b class="num">' + man(sm.confSum) + '원</b></div>';
+  if (sm.confKnown) h += '<div class="dkSum"><span>구매 예정 ' + sm.conf.length + '개 지금 사면</span><b class="num">' + man(sm.confSum) + '원</b></div>';
   if (memos.length) h += '<div class="dkMemo" data-go="baby" data-bv="memo"><span class="k">메모</span>' + bWhoChip(memos[0].by) + '<span class="t">' + esc(memos[0].text.split('\n')[0]) + '</span>' + (memos.length > 1 ? '<b class="cnt">' + memos.length + '</b>' : '') + '</div>';
   return h + '<button class="dkLink" data-go="baby">준비물 전체 보기 ' + DK_IC.down + '</button></div>';
 }
@@ -341,6 +341,7 @@ function dkTxRender() {
 function dkBPrice(it) {
   const b = bBest(it), chg = bChange(it);
   if (it.status === '구매 완료' && it.paid) return { p: won(it.paid), d: '<span class="chg flat">결제</span>', s: '실제 결제 금액' };
+  if (it.status === '물려받음·대여') return { p: '<span class="na">가격 확인 안 함</span>', d: '', s: '물려받거나 빌린 물건이에요' };
   if (b) {
     let d = '';
     if (chg) d = '<span class="chg ' + (chg < 0 ? 'pdown' : 'pup') + '">' + (chg < 0 ? '▼' : '▲') + num(Math.abs(chg)) + '</span>';
@@ -350,7 +351,7 @@ function dkBPrice(it) {
   return { p: '', d: '', s: (it.shops || []).length ? '다음 가격 확인 때 채워져요' : '판매처 링크 없음' };
 }
 function dkBCard(it, nMemo) {
-  const cls = it.status === '구매 확정' ? ' conf' : it.status === '구매 완료' ? ' done' : it.status === '보류' ? ' hold' : '';
+  const cls = bCls(it.status);
   const P = dkBPrice(it), shops = new Set((it.shops || []).map((x) => x.s)).size;
   const foot = [shops ? '판매처 ' + shops + '곳' : '', nMemo ? '메모 ' + nMemo : ''].filter(Boolean).join(' · ');
   return '<div class="card dkB' + cls + '" data-dkb="' + esc(it.id) + '">' +
@@ -367,7 +368,7 @@ function dkBDetail(id) {
   let jpH = '';
   if (jp) { const gap = b && jp.l ? b.p - jp.l : 0; jpH = '<div class="bjp">일본 최저 ' + esc(jp.s) + ' ' + (jp.jpy ? num(jp.jpy) + '엔' : '') + (jp.l ? ' · 배대지 포함 약 <b>' + won(jp.l) + '</b>' : '') + (gap > 0 ? ' · 한국보다 ' + man(gap) + '원 저렴' : '') + '</div>'; }
   openSheet('<h2>' + esc(it.name) + '</h2>' +
-    '<div class="dkBD">' + (it.img ? bImg(it, 'dkBDImg') : '') + '<div><span class="bbadge' + (it.status === '구매 확정' ? ' conf' : it.status === '구매 완료' ? ' done' : '') + '">' + esc(it.status) + '</span>' +
+    '<div class="dkBD">' + (it.img ? bImg(it, 'dkBDImg') : '') + '<div><span class="bbadge' + bCls(it.status) + '">' + esc(it.status) + '</span>' +
     '<div class="bpr num">' + (P.p ? P.p + ' ' + P.d : '<span class="na">가격 확인 전</span>') + '</div><div class="bsrc">' + P.s + '</div>' + (it.ref ? '<div class="bsrc">기준가 ' + won(it.ref) + '</div>' : '') + '</div></div>' +
     (it.note ? '<div class="bnote dkBDn">' + esc(it.note) + '</div>' : '') + bSpark(it.trend) + jpH + String(bShops(it) || '').replace('<details', '<details open') +
     '<div class="sheet-acts"><button class="btn" id="dkBx">닫기</button><button class="btn primary" id="dkBe">상태 · 메모 고치기</button></div>');
@@ -550,15 +551,15 @@ function homeBaby() {
     const sm = bSummary(), ev = bEvents(), memos = (S.baby.memos || []).filter((m) => m.st === '열림');
     // 가장 최근에 내려간 것부터, 같은 날이면 많이 내려간 순
     const lastDay = (i) => { const t = i.trend || []; return t.length ? t[t.length - 1][0] : ''; };
-    const drops = sm.items.filter((i) => i.status !== '보류' && i.status !== '구매 완료' && bChange(i) < 0).sort((a, b) => (lastDay(b) > lastDay(a) ? 1 : lastDay(b) < lastDay(a) ? -1 : bChange(a) - bChange(b)));
+    const drops = sm.items.filter((i) => (i.status === '후보' || i.status === '구매 예정') && bChange(i) < 0).sort((a, b) => (lastDay(b) > lastDay(a) ? 1 : lastDay(b) < lastDay(a) ? -1 : bChange(a) - bChange(b)));
     const lines = [];
     if (drops.length) lines.push('<div class="hl1"><span class="k">가격</span><span class="hn">' + esc(drops[0].name.replace(/\s*\(.*\)$/, '')) + ' <b class="pdown">▼' + man(-bChange(drops[0])) + '</b>' + (drops.length > 1 ? ' 외 ' + (drops.length - 1) + '개' : '') + '</span></div>');
     if (ev.length) lines.push('<div class="hl1"><span class="k">행사</span><span class="hn">' + esc(ev[0].name) + ' ' + esc(ev[0].label) + '</span><b>' + esc(ev[0].tag) + '</b></div>');
     if (memos.length) lines.push('<div class="hl1" data-go="baby" data-bv="memo"><span class="k">메모</span>' + bWhoChip(memos[0].by) + '<span class="hn">' + esc(memos[0].text.split('\n')[0]) + '</span>' + (memos.length > 1 ? '<b class="cnt">' + memos.length + '</b>' : '') + '</div>');
-    h += '<div class="card hsec cmp" data-go="baby"><h3 class="sec"><span class="st">' + IC.baby + '짹짹이</span><span class="hsum">확정 ' + sm.conf.length + ' · 완료 ' + sm.done.length + ' · 후보 ' + sm.cand.length + '<span class="chev">›</span></span></h3>' +
+    h += '<div class="card hsec cmp" data-go="baby"><h3 class="sec"><span class="st">' + IC.baby + '짹짹이</span><span class="hsum">예정 ' + sm.conf.length + ' · 완료 ' + sm.done.length + ' · 후보 ' + sm.cand.length + '<span class="chev">›</span></span></h3>' +
       '<div class="picks">' + sm.conf.slice(0, 4).map((i) => { const b = bBest(i); return '<div class="pick">' + bImg(i, 'hph') + '<div><div class="pn">' + esc(i.name.replace(/\s*\(.*\)$/, '')) + '</div><b class="num">' + (b ? man(b.p) : '확인 중') + '</b></div></div>'; }).join('') +
-      (sm.conf.length ? '' : '<div class="ts">아직 구매 확정한 품목이 없어요</div>') + '</div>' +
-      (sm.confKnown ? '<div class="ts tot">확정 ' + sm.conf.length + '개 지금 사면 <b class="num">' + man(sm.confSum) + '원</b></div>' : '') +
+      (sm.conf.length ? '' : '<div class="ts">아직 구매 예정인 품목이 없어요</div>') + '</div>' +
+      (sm.confKnown ? '<div class="ts tot">구매 예정 ' + sm.conf.length + '개 지금 사면 <b class="num">' + man(sm.confSum) + '원</b></div>' : '') +
       lines.join('') + '</div>';
   return h;
 }
@@ -1026,7 +1027,10 @@ function saveSheet() {
 
 /* ────────── 출산준비 ──────────
    살 물건 목록 · 판매처별 가격(매일 맥이 확인) · 둘이 남기는 아이디어/메모 */
-const B_STATUS = ['후보', '구매 확정', '구매 완료', '보류'];
+const B_STATUS = ['후보', '구매 예정', '구매 완료', '물려받음·대여', '보류'];
+// 2026-12-26 '구매 확정'을 '구매 예정'으로 바꾸고, 물려받거나 빌린 물건은 '물려받음·대여'로 따로 둬요. 예전 이름은 새 이름으로 읽어요.
+function bNorm(d) { ((d && d.items) || []).forEach((i) => { if (i.status === '구매 확정') i.status = '구매 예정'; }); return d; }
+function bCls(s) { return { '구매 예정': ' conf', '구매 완료': ' done', '물려받음·대여': ' hand', '보류': ' hold' }[s] || ''; }
 const B_GROUPS = ['공식몰', '가격비교', '백화점·종합몰', '기타', '해외 (일본)'];
 const B_WHO = { '성현': 'w1', '소민': 'w2' };
 
@@ -1040,7 +1044,7 @@ async function loadBaby(force) {
 }
 function applyBaby(d) {
   if (!d || !d.items) return;
-  S.baby = d; S.babyAt = Date.now(); writeJ('gb.baby', d); renderBell();
+  S.baby = bNorm(d); S.babyAt = Date.now(); writeJ('gb.baby', d); renderBell();
   if (S.tab === 'baby' || S.tab === 'home') render();
 }
 async function bWrite(fn, args, okMsg) {
@@ -1104,12 +1108,13 @@ function bEvents() {
 }
 function bSummary() {
   const items = (S.baby && S.baby.items) || [];
-  const conf = items.filter((i) => i.status === '구매 확정'), done = items.filter((i) => i.status === '구매 완료');
+  const conf = items.filter((i) => i.status === '구매 예정'), done = items.filter((i) => i.status === '구매 완료');
+  const hand = items.filter((i) => i.status === '물려받음·대여');
   const cand = items.filter((i) => i.status === '후보');
   let confSum = 0, confKnown = 0;
   conf.forEach((i) => { const b = bBest(i); if (b) { confSum += b.p; confKnown++; } });
   const paid = done.reduce((a, i) => a + (i.paid || 0), 0);
-  return { items, conf, done, cand, confSum, confKnown, paid };
+  return { items, conf, done, cand, hand, confSum, confKnown, paid };
 }
 function bImg(it, cls) {
   if (!it.img) return '<div class="' + cls + ' noimg">' + IC.baby + '</div>';
@@ -1143,7 +1148,7 @@ function renderBaby() {
       '<div class="sub">예정일 ' + esc(due.due.slice(5).replace('-', '/')) + (due.left > 0 && due.w >= 0 ? ' · 임신 ' + due.w + '주 ' + due.d + '일' : '') + '</div>'
       : '<div class="lab">짹짹이</div><div class="sub link" data-set="due">예정일을 넣으면 D-day가 보여요 ›</div>') +
     '<div class="grid3">' +
-    '<div><div class="lab">구매 확정</div><div class="v num">' + sm.conf.length + '개</div><div class="s">' + (sm.confKnown ? '지금 최저 ' + man(sm.confSum) : '가격 확인 중') + '</div></div>' +
+    '<div><div class="lab">구매 예정</div><div class="v num">' + sm.conf.length + '개</div><div class="s">' + (sm.confKnown ? '지금 최저 ' + man(sm.confSum) : '가격 확인 중') + '</div></div>' +
     '<div><div class="lab">구매 완료</div><div class="v num">' + sm.done.length + '개</div><div class="s">' + (sm.paid ? man(sm.paid) + '원 결제' : '-') + '</div></div>' +
     '<div><div class="lab">후보</div><div class="v num">' + sm.cand.length + '개</div><div class="s">비교 중</div></div></div></div>';
 
@@ -1162,10 +1167,10 @@ function renderBaby() {
 
 function bListView(items, ev) {
   const cats = bCats();
-  const chips = [['all', '전체'], ['pick', '확정·완료']].concat(cats.map((c) => [c, c]));
+  const chips = [['all', '전체'], ['pick', '예정·완료']].concat(cats.map((c) => [c, c]));
   let h = '<div class="chips bchips">' + chips.map((c) => '<button class="chip' + (S.bcat === c[0] ? ' on' : '') + '" data-bcat="' + esc(c[0]) + '">' + esc(c[1]) + '</button>').join('') + '</div>';
-  const rank = (i) => ({ '구매 확정': 0, '구매 완료': 1, '후보': 2, '보류': 3 }[i.status] ?? 2);
-  let list = items.filter((i) => S.bcat === 'all' || (S.bcat === 'pick' ? (i.status === '구매 확정' || i.status === '구매 완료') : i.cat === S.bcat));
+  const rank = (i) => ({ '구매 예정': 0, '구매 완료': 1, '물려받음·대여': 2, '후보': 3, '보류': 4 }[i.status] ?? 3);
+  let list = items.filter((i) => S.bcat === 'all' || (S.bcat === 'pick' ? (i.status === '구매 예정' || i.status === '구매 완료') : i.cat === S.bcat));
   list = list.slice().sort((a, b) => rank(a) - rank(b) || a.ord - b.ord);
   if (!list.length) h += '<div class="empty">여기에 해당하는 품목이 없어요</div>';
   const memos = (S.baby.memos || []);
@@ -1181,10 +1186,11 @@ function bListView(items, ev) {
 
 function bCard(it, nMemo) {
   const b = bBest(it), jp = bJp(it), chg = bChange(it);
-  const cls = it.status === '구매 확정' ? ' conf' : it.status === '구매 완료' ? ' done' : it.status === '보류' ? ' hold' : '';
+  const cls = bCls(it.status);
   const badge = it.status !== '후보' ? '<span class="bbadge' + cls + '">' + esc(it.status) + '</span>' : '';
   let pr;
   if (it.status === '구매 완료' && it.paid) pr = '<div class="bpr num">' + won(it.paid) + ' <span class="chg flat">결제</span></div>';
+  else if (it.status === '물려받음·대여') pr = '<div class="bpr na">가격 확인 안 함</div><div class="bsrc">물려받거나 빌린 물건이에요</div>';
   else if (b) {
     let d = '';
     if (chg) d = '<span class="chg ' + (chg < 0 ? 'pdown' : 'pup') + '">' + (chg < 0 ? '▼' : '▲') + ' ' + num(Math.abs(chg)) + '</span>';
@@ -1258,7 +1264,7 @@ function bItemSheet(id) {
   const st = { status: it.status, paid: it.paid, cat: it.cat };
   const cats = bCats(); if (cats.indexOf('기타') < 0) cats.push('기타');
   openSheet('<h2>' + esc(it.name) + '</h2>' +
-    '<div class="fl">상태</div><div class="seg" id="iSt">' + B_STATUS.map((s) => '<button data-s="' + s + '" class="' + (st.status === s ? 'on' : '') + '">' + s + '</button>').join('') + '</div>' +
+    '<div class="fl">상태</div><div class="seg st5" id="iSt">' + B_STATUS.map((s) => '<button data-s="' + s + '" class="' + (st.status === s ? 'on' : '') + '">' + s + '</button>').join('') + '</div>' +
     '<div id="iPaidW"' + (st.status === '구매 완료' ? '' : ' hidden') + '><div class="fl">실제 결제 금액</div><input class="inp num" id="iPaid" inputmode="numeric" placeholder="₩0" value="' + (it.paid ? won(it.paid) : '') + '"></div>' +
     '<div class="fl">메모 · 의견 ' + (memos.length ? memos.length + '개' : '') + '</div>' +
     (memos.length ? '<div class="imemos">' + memos.map((m) => '<div class="im">' + bWhoChip(m.by) + '<span>' + esc(m.text) + '</span><span class="mt">' + esc(ago(m.at)) + (m.edited ? ' · 수정' : '') + '</span><span class="mt" style="margin-left:auto;text-decoration:underline;cursor:pointer" data-mact="edit" data-mid="' + esc(m.id) + '">수정</span></div>').join('') + '</div>' : '') +
