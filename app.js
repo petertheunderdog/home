@@ -2,7 +2,7 @@
  * 데이터는 구글 시트(Apps Script API)에 있고, 이 앱은 화면만 담당해요.
  * 열 때는 폰에 저장해 둔 마지막 화면을 바로 보여주고, 뒤에서 최신 데이터를 받아와요. */
 'use strict';
-const VERSION = '1.6.1.1';
+const VERSION = '1.6.2';
 const API = 'https://script.google.com/macros/s/AKfycbyxgtCCZJEixEnxgHr_g-XbBrFy4j7oqd0GTJ7GK29Z3okMu5Kk8JN_FBFjkBSBsMXkdg/exec';
 const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1O9fVSgn2GEPlz2eURBd0J_kQzQH5vuwphPRmo1yAco4/edit';
 const GUBUN_ORDER = ['변동', '고정', '수입', '회사경비', '저축'];
@@ -139,10 +139,278 @@ async function loadMonth(ym, force) {
   finally { setLoading(false); }
 }
 
+/* ────────── PC 화면 (가로 1024px 이상) ──────────
+   휴대폰은 아래 탭으로 화면을 나눠 보지만, PC는 탭 없이 한 화면에 다 보여줘요.
+   위: 이번 달 개요 / 3단: 할 일·지출 분석 | 거래내역 표 | 짹짹이·6개월 흐름 / 아래: 자산·부동산, 짹짹이 준비물 */
+const DESK = window.matchMedia('(min-width:1024px)');
+function isDesk() { return DESK.matches; }
+const DK_HOME = {};
+const DK_MOVE = ['ledAsset', 'pgAsset', 'pgBaby'];
+const DK_IC = {
+  search: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  set: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>',
+  down: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'
+};
+function dkDday(due) { return due ? (due.left > 0 ? 'D-' + due.left : due.left === 0 ? 'D-day' : 'D+' + (-due.left)) : ''; }
+function dkG(g) { return { 변동: 'v', 고정: 'f', 수입: 'i', 회사경비: 'c', 저축: 's' }[g] || 'f'; }
+
+function deskMount(on) {
+  document.body.classList.toggle('desk', on);
+  let pg = $('pgDesk');
+  if (on) {
+    S.tab = 'home';
+    if (!pg) {
+      pg = document.createElement('section');
+      pg.id = 'pgDesk'; pg.className = 'pg'; pg.dataset.p = 'desk';
+      pg.innerHTML = '<div id="dkOv"></div>' +
+        '<div class="dkGrid"><div class="dkCol" id="dkL"></div>' +
+        '<div class="dkCol dkColM" id="dkM"><div class="card dkCard dkTx" id="dkTxCard">' +
+          '<div class="dkCH"><h3>거래내역 <span class="dkMeta" id="dkCnt"></span></h3>' +
+          '<label class="dkSearch">' + DK_IC.search + '<input id="dkQ" type="search" placeholder="가맹점, 내용, 금액 검색" autocomplete="off"></label></div>' +
+          '<div class="dkFil" id="dkFil"></div>' +
+          '<div class="dkTh"><span>내용</span><span>분류</span><span>결제수단</span><span class="r">금액</span></div>' +
+          '<div class="dkTb" id="dkTb"></div></div></div>' +
+        '<div class="dkCol" id="dkR"></div></div>' +
+        '<div class="dkSec"><div class="dkSecCol"><div class="dkSecH" id="dkAssetH"><h2>자산</h2><span class="dkMeta" id="dkAssetMeta"></span></div><div id="dkAsset"></div></div>' +
+        '<div class="dkSecCol"><div class="dkSecH" id="dkReH"><h2>부동산</h2></div><div id="dkRe"></div></div></div>' +
+        '<div class="dkSecH dkBabyH" id="dkBabyH"><h2>짹짹이 준비물</h2><button class="dkBtn" id="dkBAdd">+ 메모 · 살 것 · 사진</button></div>' +
+        '<div id="dkBaby"></div>';
+      $('main').prepend(pg);
+      $('dkBAdd').onclick = () => (S.bview === 'album' ? pickPhotos() : bPlusSheet());
+      $('dkQ').oninput = () => { S.q = $('dkQ').value; dkTxRender(); };
+      pg.addEventListener('click', (e) => { const t = e.target.closest('[data-dkb]'); if (t && !e.target.closest('a,button:not([data-dkb])')) dkBDetail(t.dataset.dkb); });
+      $('dkFil').onclick = (e) => { const b = e.target.closest('[data-dkf]'); if (!b) return; S.filter = b.dataset.dkf; S.cat = ''; dkTxRender(); };
+    }
+    if ($('pgBaby').parentNode.id !== 'dkBaby') {
+      DK_MOVE.forEach((id) => { const el = $(id); DK_HOME[id] = { parent: el.parentNode, next: el.nextSibling }; });
+      $('dkAsset').appendChild($('ledAsset'));
+      $('dkRe').appendChild($('pgAsset'));
+      $('dkBaby').appendChild($('pgBaby'));
+      $('ledSum').innerHTML = ''; $('pgHome').innerHTML = '';
+      const st = $('status'); DK_HOME.status = { parent: st.parentNode, next: st.nextSibling };
+      $('hdr').querySelector('.hr').prepend(st);
+    }
+    $('ledAsset').hidden = false;
+    if ($('dkQ').value !== (S.q || '')) $('dkQ').value = S.q || '';
+    let sb = $('setBtn');
+    if (!sb) {
+      sb = document.createElement('button');
+      sb.className = 'ic'; sb.id = 'setBtn'; sb.setAttribute('aria-label', '설정'); sb.innerHTML = DK_IC.set;
+      sb.onclick = () => deskSet(!S.deskSet);
+      $('refresh').after(sb);
+    }
+    sb.hidden = false;
+  } else if (pg) {
+    if ($('pgBaby').parentNode.id === 'dkBaby') {
+      DK_MOVE.slice().reverse().forEach((id) => { const h = DK_HOME[id]; if (h) h.parent.insertBefore($(id), h.next && h.next.parentNode === h.parent ? h.next : null); });
+      const h = DK_HOME.status; if (h) h.parent.insertBefore($('status'), h.next && h.next.parentNode === h.parent ? h.next : null);
+    }
+    if ($('setBtn')) $('setBtn').hidden = true;
+  }
+}
+function deskSet(on) {
+  S.deskSet = !!on;
+  document.body.classList.toggle('dset', S.deskSet);
+  if (S.deskSet) { renderDeskSet(); $('scrim').hidden = false; }
+  else if (!$('sheet').classList.contains('on')) $('scrim').hidden = true;
+}
+function renderDeskSet() {
+  if (!S.data) return;
+  renderSet();
+  $('pgSet').insertAdjacentHTML('afterbegin', '<div class="dkSecH dksh"><h2>설정</h2><button class="dkBtn" id="dkSetX">닫기</button></div>');
+  $('dkSetX').onclick = () => deskSet(false);
+}
+
+/* 위: 이번 달 개요 (총지출과 예산 + 숫자 6개) */
+function dkOverview(d) {
+  const ov = d.ov || {}, budget = d.budget || 0, v = d.variable || 0, fx = d.fixed || 0, planned = d.plannedFixed || 0;
+  const pct = budget ? v / budget : 0;
+  const t = ov.totals || { asset: 0, debt: 0, net: 0 };
+  let chg = '자산 ' + man(t.asset) + ' · 부채 ' + man(t.debt), chgCls = '';
+  if (ov.change30 && (ov.hist || []).length > 1) {
+    const a = ov.change30.amt;
+    chg = (a > 0 ? '▲ ' : a < 0 ? '▼ ' : '') + man(Math.abs(a)) + ' · ' + ov.change30.from.slice(5).replace('-', '/') + ' 대비';
+    chgCls = a > 0 ? 'good' : a < 0 ? 'bad' : '';
+  }
+  let bud;
+  if (budget) {
+    const left = budget - v, pr = d.pace && d.pace.projected;
+    bud = '<div class="dkBud"><div class="r1"><span>변동지출 예산</span><span class="num"><b>' + man(v) + '</b> / ' + man(budget) + '</span></div>' +
+      '<div class="dkBar' + (pct > 1 ? ' over' : '') + '"><i style="width:' + Math.min(100, pct * 100) + '%"></i>' + (pr && v ? '<s title="이 속도면 월말" style="left:' + Math.min(100, pr / budget * 100) + '%"></s>' : '') + '</div>' +
+      '<div class="r2">' + (left >= 0 ? '<span class="good">' + man(left) + ' 남음</span>' : '<span class="bad">' + man(-left) + ' 초과</span>') +
+      (pr && v ? '<span>' + d.pace.day + '일째 · 이 속도면 월말 ' + man(pr) + (pr > budget ? ' <em class="bad">초과 예상</em>' : '') + '</span>' : '') + '</div></div>';
+  } else bud = '<div class="dkBud"><div class="r2"><span>변동지출 예산을 정하면 남은 금액을 보여줘요</span></div></div>';
+  const hero = '<div class="dkHero"><div class="lab">' + Number(d.month.slice(5)) + '월 총지출 <small>변동 + 고정</small></div>' +
+    '<div class="dkBig num">' + num(v + fx) + '<small>원</small></div>' +
+    '<div class="dkSplit"><span><i class="gd g-v"></i>변동 ' + man(v) + '</span><span><i class="gd g-f"></i>고정 ' + man(fx) + (planned ? ' <small>예정 ' + man(planned) + ' 포함</small>' : '') + '</span>' +
+    (d.company ? '<span><i class="gd g-c"></i>회사경비 ' + man(d.company) + ' <small>별도</small></span>' : '') + '</div>' + bud + '</div>';
+  const due = S.baby ? bDue() : null;
+  const m = (lab, val, sub, cls, go) => '<div class="dkM' + (go ? ' link' : '') + '"' + (go ? ' data-go="' + go + '"' : '') + '><div class="lab">' + lab + (go ? '<span class="go">›</span>' : '') + '</div><div class="v num ' + (cls || '') + '">' + val + '</div><div class="s">' + sub + '</div></div>';
+  return '<div class="dkOv">' + hero + '<div class="dkMs">' +
+    m('남은 돈', won(d.remain), prePay(d) ? '월급 입금 전' : (d.savings ? '저축 ' + man(d.savings) + '원 반영' : '저축 계획 없음'), d.remain < 0 && !prePay(d) ? 'neg' : '') +
+    m('수입', won(d.income), d.income ? '이번 달 들어온 돈' : '아직 없음', d.income ? 'inc' : 'mute') +
+    m('고정지출', won(fx), planned ? '예정 ' + man(planned) + '원 포함' : '모두 확정', '') +
+    m('회사경비', won(d.company), '정산 예정 · 지출에서 제외', d.company ? 'co' : 'mute') +
+    m('순자산', won(t.net), '<span class="' + chgCls + '">' + esc(chg) + '</span>', '', 'txasset') +
+    m('짹짹이', due ? dkDday(due) : '-', due ? '예정일 ' + esc(due.due.slice(5).replace('-', '/')) + (due.left > 0 && due.w >= 0 ? ' · 임신 ' + due.w + '주 ' + due.d + '일' : '') : '예정일 미입력', '', 'baby') +
+    '</div></div>';
+}
+
+/* 왼쪽: 할 일 (확인 필요 + 날짜 지난 예정) */
+function dkTodo(d) {
+  const od = (d.ov && d.ov.overdue) || [], rv = d.rows.filter((r) => r.review), n = rv.length + od.length;
+  let h = '<div class="card dkCard" id="odCard"><div class="dkCH"><h3>할 일' + (n ? ' <span class="dkBadge">' + n + '</span>' : '') + '</h3>' +
+    (n ? '<span class="dkMeta">' + [rv.length ? '확인 ' + rv.length : '', od.length ? '확정 ' + od.length : ''].filter(Boolean).join(' · ') + '</span>' : '') + '</div>';
+  if (!n) return h + '<div class="dkEmpty"><b>✓</b>확인하거나 확정할 거래가 없어요</div></div>';
+  const row = (nm, attr, meta, amt, btn) => '<div class="dkTd"><div class="l"><div class="nm" ' + attr + '>' + nm + '</div><div class="m">' + meta + '</div></div><div class="r"><b class="num">' + num(amt) + '</b>' + btn + '</div></div>';
+  h += '<div class="dkTodoL">' +
+    rv.map((r) => row(esc(r.memo || '-'), 'data-edit="' + r.row + '"', [esc(r.date), esc(r.pay || ''), esc(r.cat)].filter(Boolean).join(' · '), r.amt, '<button class="dkBtn pri" data-ok="' + r.row + '">맞아요</button>')).join('') +
+    od.map((r) => row(esc(r.memo || '-'), r.ym === d.month ? 'data-edit="' + r.row + '"' : 'data-ym="' + esc(r.ym) + '" title="' + Number(r.ym.slice(5)) + '월로 이동"', [esc(r.iso.slice(5).replace('-', '/')), esc(r.pay || ''), esc(r.cat)].filter(Boolean).join(' · '), r.amt, '<button class="dkBtn pri" data-okp="' + r.row + '">나갔어요</button>')).join('') +
+    '</div><div class="dkNote">계좌이체는 문자가 없어서 직접 확인해요. 이름을 누르면 고칠 수 있어요.</div></div>';
+  return h;
+}
+
+/* 왼쪽: 어디에 썼나 */
+function dkCats(d) {
+  if (!(d.cats && d.cats.length)) return '';
+  const v = d.variable || 1;
+  return '<div class="card dkCard"><div class="dkCH"><h3>어디에 썼나</h3><span class="dkMeta">변동 ' + man(d.variable) + '</span></div>' +
+    d.cats.slice(0, 8).map((c) => '<div class="dkCat" data-cat="' + esc(c.name) + '"><span class="n">' + esc(c.name) + '</span><span class="b"><i style="width:' + Math.max(2, c.pctMax * 100) + '%"></i></span><span class="v num">' + man(c.amt) + '</span><span class="p num">' + Math.round(c.amt / v * 100) + '%</span></div>').join('') + '</div>';
+}
+
+/* 오른쪽: 짹짹이 요약 */
+function dkBabyCard() {
+  if (!S.baby) return '<div class="card dkCard"><div class="skel" style="width:40%"></div><div class="skel" style="height:60px"></div><div class="skel"></div></div>';
+  const sm = bSummary(), due = bDue(), memos = (S.baby.memos || []).filter((m) => m.st === '열림');
+  let h = '<div class="card dkCard dkBabyC"><div class="dkCH"><h3>짹짹이</h3>' + (due ? '<span class="dkMeta"><b>' + dkDday(due) + '</b>' + (due.left > 0 && due.w >= 0 ? ' · 임신 ' + due.w + '주 ' + due.d + '일' : '') + '</span>' : '') + '</div>';
+  h += homePhotos();
+  h += '<div class="dkTri"><div><b class="num">' + sm.conf.length + '</b><span>구매 확정</span></div><div><b class="num">' + sm.done.length + '</b><span>구매 완료</span></div><div><b class="num">' + sm.cand.length + '</b><span>후보</span></div></div>';
+  if (sm.conf.length) h += '<div class="dkPicks">' + sm.conf.slice(0, 4).map((i) => { const b = bBest(i); return '<div class="dkPick" data-dkb="' + esc(i.id) + '"><span class="nm">' + esc(i.name.replace(/\s*\(.*\)$/, '')) + '</span><b class="num' + (b ? '' : ' na') + '">' + (b ? man(b.p) : '확인 중') + '</b></div>'; }).join('') + '</div>';
+  if (sm.confKnown) h += '<div class="dkSum"><span>확정 ' + sm.conf.length + '개 지금 사면</span><b class="num">' + man(sm.confSum) + '원</b></div>';
+  if (memos.length) h += '<div class="dkMemo" data-go="baby" data-bv="memo"><span class="k">메모</span>' + bWhoChip(memos[0].by) + '<span class="t">' + esc(memos[0].text.split('\n')[0]) + '</span>' + (memos.length > 1 ? '<b class="cnt">' + memos.length + '</b>' : '') + '</div>';
+  return h + '<button class="dkLink" data-go="baby">준비물 전체 보기 ' + DK_IC.down + '</button></div>';
+}
+
+/* 오른쪽: 최근 6개월 */
+function dkTrend(d) {
+  const tr = ((d.ov && d.ov.trend) || []).slice(-6);
+  if (!tr.length) return '';
+  const mx = Math.max(1, ...tr.map((t) => Math.max(t.income, t.fixed + t.variable)));
+  return '<div class="card dkCard"><div class="dkCH"><h3>최근 6개월</h3><span class="dkLeg"><span><i class="li"></i>수입</span><span><i class="ls"></i>지출</span></span></div><div class="dkChart">' +
+    tr.map((t) => { const sp = t.fixed + t.variable, mo = Number(t.m.slice(5)); return '<div class="dkBarC' + (t.m === S.ym ? ' on' : '') + '" data-ym="' + t.m + '" title="' + mo + '월 · 수입 ' + man(t.income) + ' · 지출 ' + man(sp) + '"><div class="bars"><i class="bi" style="height:' + (t.income / mx * 100) + '%"></i><i class="bs" style="height:' + (sp / mx * 100) + '%"></i></div><b class="num">' + man(sp) + '</b><span>' + mo + '월</span></div>'; }).join('') +
+    '</div></div>';
+}
+
+/* 가운데: 거래내역 표 */
+function dkRow(r) {
+  const cls = r.gubun === '수입' ? 'inc' : r.gubun === '회사경비' ? 'co' : '';
+  const tags = (r.review ? '<span class="tag rv">확인</span>' : '') + (r.planned ? '<span class="tag pl">예정</span>' : '') + (r.isNew && !r.review ? '<span class="tag nw">NEW</span>' : '');
+  return '<div class="dkTr' + (r.planned ? ' plan' : '') + '" data-edit="' + r.row + '"><span class="c1"><i class="gd g-' + dkG(r.gubun) + '" title="' + esc(r.gubun) + '"></i><span class="nm">' + esc(r.memo || r.cat || '-') + '</span>' + tags + '</span>' +
+    '<span class="c2">' + esc(r.cat || '') + '</span><span class="c3">' + esc(r.pay || '') + '</span><span class="c4 num ' + cls + '">' + (r.gubun === '수입' ? '+' : '') + num(r.amt) + '</span></div>';
+}
+function dkTxRender() {
+  const d = S.data; if (!d || !$('dkTb')) return;
+  const nRv = d.rows.filter((r) => r.review).length;
+  const chips = [['all', '전체'], ['변동', '변동'], ['고정', '고정'], ['수입', '수입'], ['회사경비', '회사경비'], ['review', '확인 필요' + (nRv ? ' ' + nRv : '')]];
+  $('dkFil').innerHTML = (S.cat ? '<button class="on" data-dkf="all">' + esc(S.cat) + ' ✕</button>' : '') +
+    chips.map((c) => '<button class="' + (S.filter === c[0] && !S.cat ? 'on' : '') + '" data-dkf="' + c[0] + '">' + c[1] + '</button>').join('');
+  const q = (S.q || '').trim().toLowerCase();
+  const rows = d.rows.filter((r) => {
+    if (S.cat && !(r.gubun === '변동' && r.cat === S.cat)) return false;
+    if (!S.cat && S.filter === 'review' && !r.review) return false;
+    if (!S.cat && S.filter !== 'all' && S.filter !== 'review' && r.gubun !== S.filter) return false;
+    if (q) { const hay = (r.memo + ' ' + r.cat + ' ' + r.pay + ' ' + r.src + ' ' + r.amt).toLowerCase(); if (hay.indexOf(q) < 0) return false; }
+    return true;
+  });
+  $('dkCnt').textContent = rows.length === d.rows.length ? rows.length + '건' : rows.length + ' / ' + d.rows.length + '건';
+  if (!rows.length) { $('dkTb').innerHTML = '<div class="dkEmpty">조건에 맞는 거래가 없어요</div>'; return; }
+  const wd = ['일', '월', '화', '수', '목', '금', '토'], groups = [];
+  rows.filter((r) => !r.planned).forEach((r) => { const g = groups[groups.length - 1]; if (g && g.day === r.iso) g.rows.push(r); else groups.push({ day: r.iso, rows: [r] }); });
+  const plans = rows.filter((r) => r.planned).sort((a, b) => (a.iso < b.iso ? -1 : 1));
+  $('dkTb').innerHTML = groups.map((g) => {
+    const dt = new Date(g.day + 'T00:00:00');
+    const spend = g.rows.filter((r) => r.gubun === '변동' || r.gubun === '고정').reduce((a, r) => a + r.amt, 0);
+    return '<div class="dkDay"><span>' + (dt.getMonth() + 1) + '월 ' + dt.getDate() + '일 <small>' + wd[dt.getDay()] + '요일</small></span><span class="num">' + (spend ? '-' + num(spend) : '') + '</span></div>' + g.rows.map(dkRow).join('');
+  }).join('') +
+    (plans.length ? '<div class="dkDay pl"><span>아직 안 나간 고정지출 <small>예정</small></span><span class="num">-' + num(plans.reduce((a, r) => a + r.amt, 0)) + '</span></div>' +
+      plans.map((r) => dkRow(r).replace('<span class="c2">', '<span class="c2">' + esc(r.iso.slice(5).replace('-', '/')) + ' · ')).join('') : '');
+}
+
+/* 아래: 짹짹이 준비물 타일 (PC 전용). 크기를 맞추려고 내용은 줄이고, 자세한 건 눌러서 봐요.
+   사진은 실제 상품 사진이 있을 때만 보여요. */
+function dkBPrice(it) {
+  const b = bBest(it), chg = bChange(it);
+  if (it.status === '구매 완료' && it.paid) return { p: won(it.paid), d: '<span class="chg flat">결제</span>', s: '실제 결제 금액' };
+  if (b) {
+    let d = '';
+    if (chg) d = '<span class="chg ' + (chg < 0 ? 'pdown' : 'pup') + '">' + (chg < 0 ? '▼' : '▲') + num(Math.abs(chg)) + '</span>';
+    else if (it.ref && b.p !== it.ref) { const pc = (b.p - it.ref) / it.ref * 100; d = '<span class="chg ' + (pc < 0 ? 'pdown' : 'pup') + '">기준가 ' + (pc > 0 ? '+' : '') + Math.round(pc) + '%</span>'; }
+    return { p: won(b.p), d: d, s: esc(b.s) + ' · ' + esc(b.d.slice(5).replace('-', '/')) + (b.o ? '' : ' · <b class="warn">정품 미확인</b>') };
+  }
+  return { p: '', d: '', s: (it.shops || []).length ? '다음 가격 확인 때 채워져요' : '판매처 링크 없음' };
+}
+function dkBCard(it, nMemo) {
+  const cls = it.status === '구매 확정' ? ' conf' : it.status === '구매 완료' ? ' done' : it.status === '보류' ? ' hold' : '';
+  const P = dkBPrice(it), shops = new Set((it.shops || []).map((x) => x.s)).size;
+  const foot = [shops ? '판매처 ' + shops + '곳' : '', nMemo ? '메모 ' + nMemo : ''].filter(Boolean).join(' · ');
+  return '<div class="card dkB' + cls + '" data-dkb="' + esc(it.id) + '">' +
+    '<div class="dkBH"><div class="dkBT"><div class="tg"><span class="bbadge' + cls + '">' + esc(it.status) + '</span>' + (it.cat ? '<span class="ct">' + esc(it.cat) + '</span>' : '') + '</div>' +
+    '<div class="nm">' + esc(it.name) + '</div></div>' + (it.img ? bImg(it, 'dkBImg') : '') + '</div>' +
+    '<div class="pr num">' + (P.p ? P.p + ' ' + P.d : '<span class="na">가격 확인 전</span>') + '</div>' +
+    '<div class="src">' + P.s + '</div>' +
+    (it.note ? '<div class="note">' + esc(it.note) + '</div>' : '') +
+    '<div class="ft"><span>' + (foot || '&nbsp;') + '</span><span class="go">자세히 ›</span></div></div>';
+}
+function dkBDetail(id) {
+  const it = ((S.baby && S.baby.items) || []).find((x) => x.id === id); if (!it) return;
+  const P = dkBPrice(it), jp = bJp(it), b = bBest(it);
+  let jpH = '';
+  if (jp) { const gap = b && jp.l ? b.p - jp.l : 0; jpH = '<div class="bjp">일본 최저 ' + esc(jp.s) + ' ' + (jp.jpy ? num(jp.jpy) + '엔' : '') + (jp.l ? ' · 배대지 포함 약 <b>' + won(jp.l) + '</b>' : '') + (gap > 0 ? ' · 한국보다 ' + man(gap) + '원 저렴' : '') + '</div>'; }
+  openSheet('<h2>' + esc(it.name) + '</h2>' +
+    '<div class="dkBD">' + (it.img ? bImg(it, 'dkBDImg') : '') + '<div><span class="bbadge' + (it.status === '구매 확정' ? ' conf' : it.status === '구매 완료' ? ' done' : '') + '">' + esc(it.status) + '</span>' +
+    '<div class="bpr num">' + (P.p ? P.p + ' ' + P.d : '<span class="na">가격 확인 전</span>') + '</div><div class="bsrc">' + P.s + '</div>' + (it.ref ? '<div class="bsrc">기준가 ' + won(it.ref) + '</div>' : '') + '</div></div>' +
+    (it.note ? '<div class="bnote dkBDn">' + esc(it.note) + '</div>' : '') + bSpark(it.trend) + jpH + String(bShops(it) || '').replace('<details', '<details open') +
+    '<div class="sheet-acts"><button class="btn" id="dkBx">닫기</button><button class="btn primary" id="dkBe">상태 · 메모 고치기</button></div>');
+  $('dkBx').onclick = closeSheet;
+  $('dkBe').onclick = () => { closeSheet(); bItemSheet(id); };
+}
+
+function renderDesk() {
+  deskMount(true);
+  const d = S.data;
+  if (!d) {
+    $('dkOv').innerHTML = '<div class="dkOv"><div class="dkHero"><div class="skel" style="width:30%"></div><div class="skel" style="height:40px;width:60%"></div><div class="skel"></div></div><div class="dkMs"></div></div>';
+    $('dkL').innerHTML = ''; $('dkR').innerHTML = dkBabyCard();
+  } else {
+    $('dkOv').innerHTML = dkOverview(d);
+    $('dkL').innerHTML = dkTodo(d) + dkCats(d);
+    dkTxRender();
+    $('dkR').innerHTML = dkBabyCard() + dkTrend(d) + tripCard(d.trips || []);
+    const t = (d.ov && d.ov.totals) || null;
+    $('dkAssetMeta').textContent = t ? '순자산 ' + man(t.net) : '';
+    renderAsset();
+  }
+  renderRe();
+  renderBaby();
+  if (S.deskSet) renderDeskSet();
+}
+function deskGo(tab) {
+  if (tab === 'set') { deskSet(true); return; }
+  if (S.deskSet) deskSet(false);
+  render();
+  if (tab === 'baby' || tab === 'home') { loadBaby(); loadAlbum(); }
+  if (tab === 'asset') loadHome();
+  const target = tab === 'baby' ? 'dkBabyH' : tab === 'asset' ? 'dkReH' : tab === 'tx' && S.led === 'asset' ? 'dkAssetH' : tab === 'tx' && S.led === 'list' ? 'dkTxCard' : '';
+  const el = target && $(target);
+  if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (target === 'dkTxCard') $('dkTb').scrollTop = 0; }
+  else window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 /* ────────── 렌더 ────────── */
 function render() {
   renderHeader();
   renderStatus();
+  if (isDesk()) { renderDesk(); return; }
   if (S.tab === 'baby') { renderBaby(); return; }
   if (S.tab === 'asset') { renderRe(); return; }
   if (!S.data) { renderSkeleton(); return; }
@@ -153,6 +421,12 @@ function render() {
 }
 
 function renderHeader() {
+  if (isDesk()) {
+    $('prev').style.display = ''; $('next').style.display = '';
+    $('title').textContent = S.ym.slice(0, 4) + '년 ' + Number(S.ym.slice(5)) + '월';
+    $('addBtn').style.visibility = 'visible'; $('addBtn').setAttribute('aria-label', '거래 추가');
+    renderBell(); return;
+  }
   const monthTab = S.tab === 'tx' && S.led !== 'asset';
   $('prev').style.display = monthTab ? '' : 'none';
   $('next').style.display = monthTab ? '' : 'none';
@@ -190,8 +464,8 @@ function renderLedger() {
 }
 /* 이번 달인데 아직 수입이 없으면 '월급 입금 전'으로 보고, 남은 돈 마이너스를 빨간색으로 겁주지 않아요 */
 function prePay(d) { return !!d && d.month === ymOf(new Date()) && !(d.income > 0); }
-function renderLedgerSum() {
-  const d = S.data, ov = d.ov || {};
+function sumParts(d) {
+  const ov = d.ov || {};
   const budget = d.budget || 0, v = d.variable || 0, fx = d.fixed || 0;
   const pct = budget ? v / budget : 0;
   let line;
@@ -209,21 +483,21 @@ function renderLedgerSum() {
   const trend = (ov.trend || []).slice(-6);
   const tmax = Math.max(1, ...trend.map((t) => Math.max(t.income, t.fixed + t.variable)));
 
-  let h = '';
-  h += '<div class="card"><div class="lab">이번 달 총지출 <small>변동 + 고정</small></div><div class="big num" id="hero">' + won(v + fx) + '</div>' +
+  const P = { hero: '', stats: '', rv: '', od: '', cats: '', trips: '', trend: '', recent: '', foot: '' };
+  P.hero = '<div class="card"><div class="lab">이번 달 총지출 <small>변동 + 고정</small></div><div class="big num" id="hero">' + won(v + fx) + '</div>' +
     '<div class="sub"><span class="nw">변동 ' + man(v) + '</span> + <span class="nw">고정 ' + man(fx) + '</span></div>' +
     (planned || d.company ? '<div class="sub2">' + [planned ? '<span class="nw">고정 중 예정 ' + man(planned) + ' 포함</span>' : '', d.company ? '<span class="nw">회사경비 ' + man(d.company) + '은 별도</span>' : ''].filter(Boolean).join(' · ') + '</div>' : '') +
     '<div class="bud"><div class="lab">변동지출 예산</div>' +
     '<div class="bar' + (pct > 1 ? ' over' : '') + '"><div style="width:' + Math.min(100, pct * 100) + '%"></div></div>' +
     '<div class="sub">' + line + '</div>' + pace + '</div></div>';
-  h += '<div class="grid2">' +
+  P.stats = '<div class="grid2">' +
     stat('수입', won(d.income), '', 'inc') +
     stat('고정지출', won(d.fixed), planned ? '예정 ' + man(planned) + '원 포함' : '모두 확정', '') +
     stat('회사경비', won(d.company), '정산 예정 · 지출 제외', 'co') +
     stat('남은 돈', won(d.remain), prePay(d) ? '월급 입금 전' : (d.savings ? '저축 ' + man(d.savings) + '원 반영' : '저축 계획 없음'), d.remain < 0 && !prePay(d) ? 'neg' : '') + '</div>';
 
   if (reviews.length) {
-    h += '<div class="card"><h3 class="sec">확인 필요 <small>' + reviews.length + '건</small></h3>' +
+    P.rv = '<div class="card"><h3 class="sec">확인 필요 <small>' + reviews.length + '건</small></h3>' +
       reviews.map((r) => '<div class="rv"><div style="min-width:0"><div class="nm">' + esc(r.memo || '-') + '</div>' +
         '<div class="m num">' + [esc(r.date), esc(r.pay || ''), won(r.amt), esc(r.gubun + '/' + r.cat)].filter(Boolean).map((x) => '<span class="nw">' + x + '</span>').join(' · ') + '</div></div>' +
         '<div class="acts"><button class="btn" data-edit="' + r.row + '">고치기</button><button class="btn primary" data-ok="' + r.row + '">맞아요</button></div></div>').join('') + '</div>';
@@ -231,7 +505,7 @@ function renderLedgerSum() {
 
   const od = ov.overdue || [];
   if (od.length) {
-    h += '<div class="card" id="odCard"><h3 class="sec">확정 필요 <small>날짜 지난 예정 ' + od.length + '건</small></h3>' +
+    P.od = '<div class="card" id="odCard"><h3 class="sec">확정 필요 <small>날짜 지난 예정 ' + od.length + '건</small></h3>' +
       od.map((r) => '<div class="rv"><div style="min-width:0"><div class="nm">' + esc(r.memo || '-') + '</div>' +
         '<div class="m num">' + [esc(r.iso.slice(5).replace('-', '/')), esc(r.pay || ''), won(r.amt), esc(r.gubun + '/' + r.cat)].filter(Boolean).map((x) => '<span class="nw">' + x + '</span>').join(' · ') + '</div></div>' +
         '<div class="acts">' + (r.ym === d.month ? '<button class="btn" data-edit="' + r.row + '">고치기</button>' : '<button class="btn" data-ym="' + esc(r.ym) + '">' + Number(r.ym.slice(5)) + '월 보기</button>') +
@@ -240,35 +514,60 @@ function renderLedgerSum() {
   }
 
   if (d.cats && d.cats.length) {
-    h += '<div class="card"><h3 class="sec">어디에 썼나 <small>변동지출</small></h3>' +
+    P.cats = '<div class="card"><h3 class="sec">어디에 썼나 <small>변동지출</small></h3>' +
       d.cats.slice(0, 6).map((c) => '<div class="cat" data-cat="' + esc(c.name) + '"><span>' + esc(c.name) + '</span><div class="b"><div style="width:' + (c.pctMax * 100) + '%"></div></div><span class="v num">' + man(c.amt) + '</span></div>').join('') + '</div>';
   }
 
-  h += tripCard(d.trips || []);
+  P.trips = tripCard(d.trips || []);
 
   if (trend.length) {
-    h += '<div class="card"><h3 class="sec">최근 6개월 <span class="legend"><span><i style="background:var(--good)"></i>수입</span><span><i style="background:var(--accent)"></i>지출</span></span></h3><div class="trend">' +
+    P.trend = '<div class="card"><h3 class="sec">최근 6개월 <span class="legend"><span><i style="background:var(--good)"></i>수입</span><span><i style="background:var(--accent)"></i>지출</span></span></h3><div class="trend">' +
       trend.map((t) => '<div class="tcol' + (t.m === S.ym ? ' on' : '') + '" data-ym="' + t.m + '"><div class="tbars"><i style="height:' + (t.income / tmax * 96) + 'px"></i><i class="sp" style="height:' + ((t.fixed + t.variable) / tmax * 96) + 'px"></i></div><span>' + Number(t.m.slice(5)) + '월</span></div>').join('') +
       '</div></div>';
   }
 
-  h += '<div class="card"><h3 class="sec">최근 거래 <button data-led="list">전체 보기</button></h3>' +
+  P.recent = '<div class="card"><h3 class="sec">최근 거래 <button data-led="list">전체 보기</button></h3>' +
     (recent.length ? '<div>' + recent.map(txRow).join('') + '</div>' : '<div class="empty">아직 거래가 없어요</div>') + '</div>';
-  h += '<div class="foot">카드 문자는 받는 즉시 기록돼요 · 1시간마다 자동 동기화</div>';
-  $('ledSum').innerHTML = h;
+  P.foot = '<div class="foot">카드 문자는 받는 즉시 기록돼요 · 1시간마다 자동 동기화</div>';
+  return P;
+}
+function renderLedgerSum() {
+  const P = sumParts(S.data);
+  $('ledSum').innerHTML = P.hero + P.stats + P.rv + P.od + P.cats + P.trips + P.trend + P.recent + P.foot;
 }
 
 /* 홈: 우리집 전체를 한눈에 (2단 타일 + 넓은 카드) */
 function tile(go, icon, lab, val, sub, cls) {
   return '<div class="tile' + (cls ? ' ' + cls : '') + '" data-go="' + go + '"><div class="tl">' + (icon || '') + '<span>' + lab + '</span></div><div class="tv num">' + val + '</div>' + (sub ? '<div class="ts">' + sub + '</div>' : '') + '</div>';
 }
+function homeDue() {
+  const due = S.baby ? bDue() : null;
+  return due ? '<div class="strip" data-go="baby">' + IC.baby + '<span>짹짹이 만나기까지 <b class="num">' + (due.left > 0 ? 'D-' + due.left : due.left === 0 ? 'D-day' : 'D+' + (-due.left)) + '</b></span>' + (due.left > 0 && due.w >= 0 ? '<small>임신 ' + due.w + '주 ' + due.d + '일</small>' : '') + '</div>' : '';
+}
+function homeBaby() {
+  if (!S.baby) return '';
+  let h = '';
+    const sm = bSummary(), ev = bEvents(), memos = (S.baby.memos || []).filter((m) => m.st === '열림');
+    // 가장 최근에 내려간 것부터, 같은 날이면 많이 내려간 순
+    const lastDay = (i) => { const t = i.trend || []; return t.length ? t[t.length - 1][0] : ''; };
+    const drops = sm.items.filter((i) => i.status !== '보류' && i.status !== '구매 완료' && bChange(i) < 0).sort((a, b) => (lastDay(b) > lastDay(a) ? 1 : lastDay(b) < lastDay(a) ? -1 : bChange(a) - bChange(b)));
+    const lines = [];
+    if (drops.length) lines.push('<div class="hl1"><span class="k">가격</span><span class="hn">' + esc(drops[0].name.replace(/\s*\(.*\)$/, '')) + ' <b class="pdown">▼' + man(-bChange(drops[0])) + '</b>' + (drops.length > 1 ? ' 외 ' + (drops.length - 1) + '개' : '') + '</span></div>');
+    if (ev.length) lines.push('<div class="hl1"><span class="k">행사</span><span class="hn">' + esc(ev[0].name) + ' ' + esc(ev[0].label) + '</span><b>' + esc(ev[0].tag) + '</b></div>');
+    if (memos.length) lines.push('<div class="hl1" data-go="baby" data-bv="memo"><span class="k">메모</span>' + bWhoChip(memos[0].by) + '<span class="hn">' + esc(memos[0].text.split('\n')[0]) + '</span>' + (memos.length > 1 ? '<b class="cnt">' + memos.length + '</b>' : '') + '</div>');
+    h += '<div class="card hsec cmp" data-go="baby"><h3 class="sec"><span class="st">' + IC.baby + '짹짹이</span><span class="hsum">확정 ' + sm.conf.length + ' · 완료 ' + sm.done.length + ' · 후보 ' + sm.cand.length + '<span class="chev">›</span></span></h3>' +
+      '<div class="picks">' + sm.conf.slice(0, 4).map((i) => { const b = bBest(i); return '<div class="pick">' + bImg(i, 'hph') + '<div><div class="pn">' + esc(i.name.replace(/\s*\(.*\)$/, '')) + '</div><b class="num">' + (b ? man(b.p) : '확인 중') + '</b></div></div>'; }).join('') +
+      (sm.conf.length ? '' : '<div class="ts">아직 구매 확정한 품목이 없어요</div>') + '</div>' +
+      (sm.confKnown ? '<div class="ts tot">확정 ' + sm.conf.length + '개 지금 사면 <b class="num">' + man(sm.confSum) + '원</b></div>' : '') +
+      lines.join('') + '</div>';
+  return h;
+}
 function renderHome() {
   // 원칙: 홈은 한 화면 안에서 '지금 상태 + 어디로 갈지'만. 자세한 건 각 탭에서.
   const d = S.data, ov = d.ov || {};
   let h = '';
   h += homePhotos();
-  const due = S.baby ? bDue() : null;
-  if (due) h += '<div class="strip" data-go="baby">' + IC.baby + '<span>짹짹이 만나기까지 <b class="num">' + (due.left > 0 ? 'D-' + due.left : due.left === 0 ? 'D-day' : 'D+' + (-due.left)) + '</b></span>' + (due.left > 0 && due.w >= 0 ? '<small>임신 ' + due.w + '주 ' + due.d + '일</small>' : '') + '</div>';
+  h += homeDue();
   const budget = d.budget || 0, v = d.variable || 0, pct = budget ? v / budget : 0;
   const spendAll = v + (d.fixed || 0);
   const reviews = d.rows.filter((r) => r.review).length;
@@ -283,21 +582,7 @@ function renderHome() {
     tile('tx', '', '이번 달 남은 돈', '<span class="' + (d.remain < 0 && !prePay(d) ? 'neg' : '') + '">' + man(d.remain) + '</span>', prePay(d) ? '<span class="nw">월급 입금 전</span> · <span class="nw">지출 ' + man(spendAll) + '</span>' : '<span class="nw">수입 ' + man(d.income) + '</span> · <span class="nw">지출 ' + man(spendAll) + '</span>') +
     tile(reviews ? 'txrev' : 'tx', '', '확인할 거래', reviews ? '<span class="warn">' + reviews + '건</span>' : '없음', reviews ? '눌러서 바로 확인' : '모두 정리됐어요', reviews ? 'alert' : '') +
     '</div>';
-  if (S.baby) {
-    const sm = bSummary(), ev = bEvents(), memos = (S.baby.memos || []).filter((m) => m.st === '열림');
-    // 가장 최근에 내려간 것부터, 같은 날이면 많이 내려간 순
-    const lastDay = (i) => { const t = i.trend || []; return t.length ? t[t.length - 1][0] : ''; };
-    const drops = sm.items.filter((i) => i.status !== '보류' && i.status !== '구매 완료' && bChange(i) < 0).sort((a, b) => (lastDay(b) > lastDay(a) ? 1 : lastDay(b) < lastDay(a) ? -1 : bChange(a) - bChange(b)));
-    const lines = [];
-    if (drops.length) lines.push('<div class="hl1"><span class="k">가격</span><span class="hn">' + esc(drops[0].name.replace(/\s*\(.*\)$/, '')) + ' <b class="pdown">▼' + man(-bChange(drops[0])) + '</b>' + (drops.length > 1 ? ' 외 ' + (drops.length - 1) + '개' : '') + '</span></div>');
-    if (ev.length) lines.push('<div class="hl1"><span class="k">행사</span><span class="hn">' + esc(ev[0].name) + ' ' + esc(ev[0].label) + '</span><b>' + esc(ev[0].tag) + '</b></div>');
-    if (memos.length) lines.push('<div class="hl1" data-go="baby" data-bv="memo"><span class="k">메모</span>' + bWhoChip(memos[0].by) + '<span class="hn">' + esc(memos[0].text.split('\n')[0]) + '</span>' + (memos.length > 1 ? '<b class="cnt">' + memos.length + '</b>' : '') + '</div>');
-    h += '<div class="card hsec cmp" data-go="baby"><h3 class="sec"><span class="st">' + IC.baby + '짹짹이</span><span class="hsum">확정 ' + sm.conf.length + ' · 완료 ' + sm.done.length + ' · 후보 ' + sm.cand.length + '<span class="chev">›</span></span></h3>' +
-      '<div class="picks">' + sm.conf.slice(0, 4).map((i) => { const b = bBest(i); return '<div class="pick">' + bImg(i, 'hph') + '<div><div class="pn">' + esc(i.name.replace(/\s*\(.*\)$/, '')) + '</div><b class="num">' + (b ? man(b.p) : '확인 중') + '</b></div></div>'; }).join('') +
-      (sm.conf.length ? '' : '<div class="ts">아직 구매 확정한 품목이 없어요</div>') + '</div>' +
-      (sm.confKnown ? '<div class="ts tot">확정 ' + sm.conf.length + '개 지금 사면 <b class="num">' + man(sm.confSum) + '원</b></div>' : '') +
-      lines.join('') + '</div>';
-  }
+  h += homeBaby();
   const last = d.rows.filter((r) => !r.planned)[0];
   if (last) h += '<div class="strip light" data-go="tx" data-led2="list"><span class="k">최근 거래</span><span class="hn">' + esc(last.memo || last.cat) + '</span><b class="num">' + num(last.amt) + '</b><span class="chev">›</span></div>';
   $('pgHome').innerHTML = h;
@@ -408,7 +693,7 @@ async function loadHome(force) {
   try {
     const d = await api('homeGet');
     S.home = d; writeJ('gb.home', d);
-    if (S.tab === 'asset') render(); else renderBell();
+    if (S.tab === 'asset' || isDesk()) render(); else renderBell();
   } catch (e) { S.homeAt = 0; if (S.tab === 'asset') toast(e.message); }
 }
 function hv(k) { const H = (S.home && S.home.home) || {}; return H[k] ? H[k].v : ''; }
@@ -884,7 +1169,8 @@ function bListView(items, ev) {
   list = list.slice().sort((a, b) => rank(a) - rank(b) || a.ord - b.ord);
   if (!list.length) h += '<div class="empty">여기에 해당하는 품목이 없어요</div>';
   const memos = (S.baby.memos || []);
-  h += list.map((it) => bCard(it, memos.filter((m) => m.item === it.id).length)).join('');
+  const cardsH = list.map((it) => (isDesk() ? dkBCard : bCard)(it, memos.filter((m) => m.item === it.id).length)).join('');
+  h += isDesk() ? '<div class="dkBGrid">' + cardsH + '</div>' : cardsH;
   if (ev.length && S.bcat === 'all') {
     h += '<div class="card"><h3 class="sec">다가오는 행사 <small>싸게 살 기회</small></h3>' +
       ev.slice(0, 5).map((e) => '<div class="srow"><span>' + esc(e.name) + '</span><span class="r">' + esc(e.label) + ' · <b class="' + (e.dd <= 7 ? 'hot' : '') + '">' + e.tag + '</b></span></div>').join('') + '</div>';
@@ -1064,7 +1350,7 @@ function dueSheet() {
     '<input class="inp" id="dD" type="date" value="' + esc(cur) + '">' +
     '<div class="sheet-acts"><button class="btn" id="dC">취소</button><button class="btn primary" id="dS">저장</button></div>');
   $('dC').onclick = closeSheet;
-  $('dS').onclick = async () => { $('dS').disabled = true; try { await bWrite('babySetMeta', [{ dueDate: $('dD').value }], '저장했어요'); closeSheet(); if (S.tab === 'set') render(); } catch (e) { $('dS').disabled = false; } };
+  $('dS').onclick = async () => { $('dS').disabled = true; try { await bWrite('babySetMeta', [{ dueDate: $('dD').value }], '저장했어요'); closeSheet(); if (S.tab === 'set' || isDesk()) render(); } catch (e) { $('dS').disabled = false; } };
 }
 
 function bMemoEditSheet(m) {
@@ -1378,6 +1664,7 @@ function bellSheet() {
 /* ────────── 이벤트 ────────── */
 function findRow(row) { return S.data && S.data.rows.find((r) => r.row === Number(row)); }
 function go(tab) {
+  if (isDesk()) { deskGo(tab); return; }
   S.tab = tab;
   document.querySelectorAll('.pg').forEach((p) => p.classList.toggle('on', p.dataset.p === tab));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.t === tab));
@@ -1391,12 +1678,17 @@ function bind() {
   $('tabs').onclick = (e) => { const t = e.target.closest('.tab'); if (t) { haptic(); go(t.dataset.t); } };
   $('prev').onclick = () => loadMonth(ymShift(S.ym, -1));
   $('next').onclick = () => loadMonth(ymShift(S.ym, 1));
-  $('refresh').onclick = () => { S.err = ''; if (S.tab === 'baby') { loadBaby(true); loadAlbum(true); } else { loadMonth(S.ym, true); if (S.tab === 'home') { loadBaby(true); loadAlbum(true); } if (S.tab === 'asset') loadHome(true); } };
+  $('refresh').onclick = () => { S.err = ''; if (isDesk()) { loadMonth(S.ym, true); loadBaby(true); loadAlbum(true); loadHome(true); return; } if (S.tab === 'baby') { loadBaby(true); loadAlbum(true); } else { loadMonth(S.ym, true); if (S.tab === 'home') { loadBaby(true); loadAlbum(true); } if (S.tab === 'asset') loadHome(true); } };
   $('bell').onclick = () => { haptic(); bellSheet(); };
   $('addBtn').onclick = () => (S.tab === 'baby' ? (S.bview === 'album' ? pickPhotos() : bPlusSheet()) : txSheet(null));
   $('ledSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.led = b.dataset.led; window.scrollTo(0, 0); render(); };
   document.addEventListener('toggle', (e) => { const t = e.target; if (t.dataset && t.dataset.bshops) S.bopen[t.dataset.bshops] = t.open; }, true);
-  $('scrim').onclick = closeSheet;
+  $('scrim').onclick = () => { if (S.deskSet && !$('sheet').classList.contains('on')) deskSet(false); else closeSheet(); };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.deskSet && !$('sheet').classList.contains('on')) deskSet(false); });
+  DESK.addEventListener('change', () => {
+    if (isDesk()) { S.tab = 'home'; render(); loadHome(); }
+    else { deskSet(false); deskMount(false); go(S.tab || 'home'); }
+  });
   $('q').oninput = () => { S.q = $('q').value; renderTx(); };
   $('txChips').onclick = (e) => { const b = e.target.closest('.chip'); if (!b) return; S.filter = b.dataset.f; S.cat = ''; renderTx(); };
   document.addEventListener('click', async (e) => {
